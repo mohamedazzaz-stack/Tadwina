@@ -1,149 +1,117 @@
-Tadwina
+<div align="center">
 
+# 📝 Tadwina
+
+**A clean, customizable note-taking app for Android**
+
+![Platform](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white)
+![Themes](https://img.shields.io/badge/Color_Themes-15+-8A2BE2)
+![Languages](https://img.shields.io/badge/Languages-6-blue)
+
+[**Download**](#-download) · [**Features**](#-features) · [**Screenshots**](#-screenshots) · [**Credits**](#-credits)
+
+</div>
 
 ---
 
-📸 Screenshots
+## 📸 Screenshots
 
-<!-- Replace these placeholders with your actual screenshots --><div align="center">Home Screen
+<div align="center">
 
-<img src="screenshots/home.png" width="250" alt="Home Screen"/>Notes & Collections
+| Home | Note Editor | Collections |
+|:---:|:---:|:---:|
+| <img src="screenshots/Home.jpg" width="230" alt="Home screen"/> | <img src="screenshots/editor.jpg" width="230" alt="Note editor"/> | <img src="screenshots/collections.jpg" width="230" alt="Collections"/> |
 
-<img src="screenshots/notes.png" width="250" alt="Notes"/>
-<img src="screenshots/collections.png" width="250" alt="Collections"/>Note Editor
+| Search | Settings |
+|:---:|:---:|
+| <img src="screenshots/Search.jpg" width="230" alt="Search"/> | <img src="screenshots/Settings.jpg" width="230" alt="Settings"/> |
 
-<img src="screenshots/editor.png" width="250" alt="Note Editor"/>Themes & Customization
+</div>
 
-<img src="screenshots/themes.png" width="250" alt="Themes"/>
-<img src="screenshots/note-colors.png" width="250" alt="Custom Note Colors"/></div>---
+---
 
-✨ Features
+## ✨ Features
 
-📝 Notes Management
+### 🗂️ Organization
 
-- Create and organize notes.
-- Organize notes into folders (Collections).
+- Create notes and group them into folders (**Collections**).
 - Pin important notes.
-- Favorites, Archive, and Recently Deleted.
-- Hide individual notes from the Home screen.
-- Access hidden notes through a dedicated section.
-- Option to show or hide all notes on the Home screen.
-- Improved note cards and list layouts.
+- Keep things tidy with **Favorites**, **Archive**, and **Recently Deleted**.
+- Hide individual notes from the Home screen and reach them in a dedicated section.
+- Show or hide all notes on the Home screen.
+- Grid, image, and list views with improved note cards.
+- Organize with tags, and search by title, text, tag, or folder.
+- Sort notes (for example, by last modified).
 
-🎨 Note Customization
+### ✍️ Editor
 
-- Individual colors for each note.
-- Multiple preset note colors.
-- Custom color picker.
-- Hue, Saturation, and Brightness controls.
-- HEX color input.
-- Automatic text contrast for readability.
-- Improved appearance in Light and Dark modes.
+- Text formatting, checklists, lists, and attachments.
+- Undo and redo.
+- Adjustable text size and haptic feedback.
+- Set a password from Settings.
 
-📊 Table Editor
+### 🎨 Note Colors
+
+- Give each note its own color.
+- Choose a preset, or create your own with Hue, Saturation, and Brightness controls or a HEX code.
+- Text contrast adjusts automatically for readability in Light and Dark modes.
+
+### 📊 Table Editor
 
 - Insert tables directly into notes.
-- Add and remove rows.
-- Add and remove columns.
-- Edit individual cells.
-- Preserve table content when reopening notes.
-- Support table data in backup and restore operations.
+- Add or remove rows and columns, and edit individual cells.
+- Table content is preserved when reopening notes and included in backup and restore.
 
-🌈 Themes & Appearance
+### 🌈 Themes
 
-- Light Mode.
-- Dark Mode.
-- Pure Black theme with a true black background.
-- 15 additional color themes:
+Includes **Light**, **Dark**, and **Pure Black** (true black background) modes, plus 15 color themes:
 
-Theme| Theme| Theme
-Gruvbox| Nord| Catppuccin
-Dracula| Tokyo Night| One Dark Pro
-Kanagawa| Rosé Pine| Monokai Pro
-Solarized Light| Solarized Dark| Everforest
-Ayu Mirage| Ayu Dark| Night Owl
+| | | |
+|---|---|---|
+| Gruvbox | Nord | Catppuccin |
+| Dracula | Tokyo Night | One Dark Pro |
+| Kanagawa | Rosé Pine | Monokai Pro |
+| Solarized Light | Solarized Dark | Everforest |
+| Ayu Mirage | Ayu Dark | Night Owl |
 
-- Consistent color schemes across the application.
-- Improved text and icon contrast.
-- Persistent theme selection.
+Your selected theme is saved, with consistent colors and clear text and icon contrast across the app.
 
-🧭 User Interface
+### 🧭 Interface
 
-- Redesigned floating bottom navigation bar.
-- Glassmorphism-inspired design.
-- Smooth navigation transitions.
-- Improved screen spacing and margins.
-- Updated Collections interface.
+- Clean bottom navigation bar (**Notes**, **Collections**, **Search**) with a clear active-tab indicator.
+- Floating editor toolbar for quick access to tools.
+- Smooth transitions and improved spacing.
+- Updated Collections screen.
 - Improved Arabic layout and alignment.
-- Updated application icons for Light and Dark modes.
+- New app icons for Light and Dark modes.
 
-🌍 Languages
+### 🌍 Languages
 
-Improved translations and interface strings for:
-
-- English
-- Arabic
-- Russian
-- Spanish
-- French
-- Portuguese
+English · العربية · Русский · Español · Français · Português
 
 ---
 
-📥 Download
+## 📥 Download
 
-Download the latest APK from the "Releases" (../../releases) section.
-
-Choose the latest available release and install the APK on your Android device.
-
----
-
-🛠️ Project Information
-
-Information| Details
-Project Name| Tadwina
-Platform| Android
-Original Developer| Webforgelabs
-Modified By| Mohamed Azzaz
-Repository| <!-- Add repository URL here -->
+1. Open the [**Releases**](../../releases) page.
+2. Download the APK from the latest release.
+3. Open the file on your Android device and allow installation from this source if prompted.
 
 ---
 
-📷 Screenshots Directory
+## 👨‍💻 Credits
 
-To add your own screenshots, create a "screenshots" folder in the repository root.
+- **Original project:** Webforgelabs
+- **Modified by:** Mohamed Azzaz
 
-Recommended structure:
-
-Tadwina/
-├── README.md
-├── screenshots/
-│   ├── home.png
-│   ├── notes.png
-│   ├── collections.png
-│   ├── editor.png
-│   ├── themes.png
-│   └── note-colors.png
-└── app/
-
-Replace the example image files with your actual application screenshots.
+This version adds features, interface improvements, and customization options while keeping the original project's core functionality. All original project credits and rights belong to their respective owners.
 
 ---
 
-👨‍💻 Credits
+<div align="center">
 
-Original project developed by Webforgelabs.
+### ⭐ Support
 
-Modified by Mohamed Azzaz
+If you find Tadwina useful, consider giving the repository a star.
 
-Additional features, interface improvements, customization options, and enhancements were added while maintaining the original project's core functionality.
-
-All original project credits and rights belong to their respective owners.
-
----
-
-⭐ Support
-
-If you find this project useful, consider giving the repository a star on GitHub.
-
-Thank you for your interest in Tadwina!
+</div>
