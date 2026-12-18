@@ -20,13 +20,7 @@
 
 <div align="center">
 
-| Home | Note Editor | Collections |
-|:---:|:---:|:---:|
-| <img src="screenshots/Home.jpg" width="230" alt="Home screen"/> | <img src="screenshots/editor.jpg" width="230" alt="Note editor"/> | <img src="screenshots/collections.jpg" width="230" alt="Collections"/> |
-
-| Search | Settings |
-|:---:|:---:|
-| <img src="screenshots/Search.jpg" width="230" alt="Search"/> | <img src="screenshots/Settings.jpg" width="230" alt="Settings"/> |
+ <img src="screenshots/home.jpg" width="1000" alt="Home screen"/>
 
 </div>
 
