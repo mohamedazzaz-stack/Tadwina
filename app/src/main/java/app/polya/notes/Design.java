@@ -208,6 +208,8 @@ final class Design {
         final android.graphics.drawable.Drawable vector;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         int color;
+        /** Solid variant used by the active tab of the bottom bar. */
+        boolean filled;
         boolean drawSelectedState=true;
         float scale = 22;
         Glyph(Context context, String symbol, int color) {
@@ -234,6 +236,45 @@ final class Design {
             p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
             switch (symbol) {
                 case "note": path(c, 6,3, 14,3, 19,8, 19,21, 5,21, 5,3, 6,3); path(c,14,3,14,8,19,8); line(c,8,12,16,12); line(c,8,16,15,16); break;
+                case "navnotes":
+                    if (filled) p.setStyle(Paint.Style.FILL_AND_STROKE);
+                    c.drawRoundRect(4,7,16,21,2.5f,2.5f,p);
+                    p.setStyle(Paint.Style.STROKE);
+                    path(c,8,7,8,5,10,3,19,3,21,5,21,15,19,17,16,17);
+                    if (filled) p.setColor(0xffffffff);
+                    line(c,7,12,13,12); line(c,7,16,11,16);
+                    break;
+                case "navtasks":
+                    if (filled) p.setStyle(Paint.Style.FILL_AND_STROKE);
+                    c.drawCircle(12,12,9,p);
+                    p.setStyle(Paint.Style.STROKE);
+                    if (filled) p.setColor(0xffffffff);
+                    path(c,7.8f,12.4f,10.8f,15.4f,16.4f,9.2f);
+                    break;
+                case "navvault":
+                    if (filled) p.setStyle(Paint.Style.FILL_AND_STROKE);
+                    c.drawRoundRect(5.2f,10.3f,18.8f,21,2.4f,2.4f,p);
+                    p.setStyle(Paint.Style.STROKE);
+                    c.drawArc(8,3,16,11.4f,180,180,false,p);
+                    line(c,8,7.2f,8,10.3f); line(c,16,7.2f,16,10.3f);
+                    if (filled) p.setColor(0xffffffff);
+                    p.setStyle(Paint.Style.FILL); c.drawCircle(12,15.2f,1.2f,p); p.setStyle(Paint.Style.STROKE);
+                    line(c,12,15.4f,12,17.6f);
+                    break;
+                case "navcollections": {
+                    Path tray=new Path();
+                    tray.moveTo(3,6.5f); tray.lineTo(9,6.5f); tray.lineTo(11.4f,9.2f); tray.lineTo(21,9.2f);
+                    tray.lineTo(21,19); tray.lineTo(3,19); tray.close();
+                    if (filled) p.setStyle(Paint.Style.FILL_AND_STROKE);
+                    c.drawPath(tray,p);
+                    p.setStyle(Paint.Style.STROKE);
+                    if (filled) { p.setColor(0x66ffffff); line(c,10,12.6f,21,12.6f); }
+                    break;
+                }
+                case "shade": c.drawRoundRect(3,4,21,10,2.2f,2.2f,p); line(c,7,15.5f,17,15.5f); line(c,7,19.5f,13,19.5f); break;
+                case "grip": p.setStyle(Paint.Style.FILL); for (float gx:new float[]{9,15}) for (float gy:new float[]{6,12,18}) c.drawCircle(gx,gy,1.7f,p); break;
+                case "sort": line(c,8,4,8,20); path(c,4.5f,16.5f,8,20,11.5f,16.5f); line(c,16,20,16,4); path(c,12.5f,7.5f,16,4,19.5f,7.5f); break;
+                case "flag": line(c,6,3,6,21); path(c,6,4,18,4,15,8.2f,18,12.4f,6,12.4f); break;
                 case "collection": line(c,6,4,18,4); line(c,4,8.2f,20,8.2f); c.drawRoundRect(3,11.5f,21,21,2.6f,2.6f,p); break;
                 case "folder": {
                     Path folder=new Path();

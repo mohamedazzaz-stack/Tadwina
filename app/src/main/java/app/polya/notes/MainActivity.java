@@ -128,6 +128,7 @@ public final class MainActivity extends FragmentActivity {
         }
         applyDesign();
         shell();
+        appLocked=appLockEnabled() && !processUnlocked;
         NotesStore.Note previous = saved == null ? null : find(saved.getString("note"));
         if (saved != null && saved.getString("draft") != null) {
             try {
@@ -165,6 +166,16 @@ public final class MainActivity extends FragmentActivity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        String screenExtra=intent.getStringExtra("screen");
+        if (screenExtra!=null) {
+            intent.removeExtra("screen");
+            handler.post(() -> { if (store!=null && !paused) { if (editor!=null) editor.flush(); openScreen(screenExtra); } });
+        }
+        String go=intent.getStringExtra("tab");
+        if (go!=null) {
+            intent.removeExtra("tab");
+            handler.post(() -> { if (store!=null && !paused) { if (editor!=null) editor.flush(); navigate(go); } });
+        }
         handler.post(() -> openReminder(intent));
     }
 
@@ -186,6 +197,7 @@ public final class MainActivity extends FragmentActivity {
         if (!ReminderReceiver.ACTION.equals(intent.getAction())) return;
         String id=intent.getStringExtra(ReminderReceiver.NOTE);
         if (id==null || paused || busy) return;
+        ReminderReceiver.acknowledge(this,id);
         boolean widget=intent.getData()!=null && "graphite".equals(intent.getData().getScheme());
         NotesStore.Note target=widget ? store.byId(id) : find(id);
         if (target==null || target.state==NotesStore.TRASH || widget && target.protectedNote()) return;
@@ -206,10 +218,12 @@ public final class MainActivity extends FragmentActivity {
     }
 
     private void readPreferences() {
-        if (!"true".equals(store.option("lavenderApplied","false"))) {
-                store.optionSave("theme","rosepine_l"); store.optionSave("lavenderApplied","true");
+        if (!"true".equals(store.option("systemThemeDefault","false"))) {
+                // New installs follow the phone's light / dark setting until the user picks a theme.
+                if (store.option("theme","").isEmpty()) store.optionSave("theme","system");
+                store.optionSave("systemThemeDefault","true");
             }
-            theme = store.option("theme","rosepine_l");
+            theme = store.option("theme","system");
             showAll="true".equals(store.option("showAll","false"));
         motion=Boolean.parseBoolean(store.option("interfaceMotion","true"));
         String viewMode=store.option("gallery","false");
@@ -330,9 +344,131 @@ public final class MainActivity extends FragmentActivity {
         if (newDark != systemDark && theme.equals("system")) recreate();
         else if (editor == null && screen.isEmpty() && !tab.equals("search")) { saveListPosition(); showHome(false); }
     }
+    // ---- App lock ----
+    private static boolean processUnlocked;
+    private boolean appLocked;
+    static boolean skipLock;
+    private long leftAt, lastUnlock;
+    private View lockScreen;
+    private boolean lockPrompting;
+    private static final int PIN_NOTIFICATIONS=75;
+    private String pendingPinId;
+
+    private boolean appLockEnabled() { return store!=null && "true".equals(store.option("appLock","false")); }
+    private long appLockDelay() {
+        try { return Long.parseLong(store.option("appLockDelay","30000")); }
+        catch (NumberFormatException invalid) { return 30000; }
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        if (store==null) return;
+        if (skipLock) { skipLock=false; return; }
+        long now=SystemClock.elapsedRealtime();
+        if (appLockEnabled() && !appLocked && leftAt>0 && now-leftAt>=appLockDelay() && now-lastUnlock>3000) {
+            appLocked=true;
+            processUnlocked=false;
+        }
+    }
+
+    private void showAppLock() {
+        if (!appLocked || host==null) return;
+        if (lockScreen!=null && lockScreen.getParent()!=host) lockScreen=null;
+        if (lockScreen==null) {
+            FrameLayout cover=new FrameLayout(this);
+            cover.setBackgroundColor(d.background);
+            cover.setClickable(true);
+            cover.setFocusable(true);
+            LinearLayout column=d.column();
+            column.setGravity(Gravity.CENTER_HORIZONTAL);
+            column.setPadding(dp(32),dp(32),dp(32),dp(32));
+            Design.Glyph glyph=new Design.Glyph(this,"fingerprint",brandCoral());
+            glyph.scale=44;
+            column.addView(glyph,lp(dp(96),dp(96)));
+            TextView title=d.heading(t(R.string.applock_title),26,d.text);
+            title.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams titleParams=lp(-1,-2);
+            titleParams.topMargin=dp(14);
+            column.addView(title,titleParams);
+            TextView subtitle=d.label(t(R.string.applock_subtitle),15,d.muted,Design.SANS);
+            subtitle.setGravity(Gravity.CENTER);
+            subtitle.setPadding(0,dp(6),0,dp(22));
+            column.addView(subtitle,lp(-1,-2));
+            TextView unlock=d.label(t(R.string.applock_unlock),16,Color.WHITE,Design.MEDIUM);
+            unlock.setGravity(Gravity.CENTER);
+            unlock.setPadding(dp(34),dp(13),dp(34),dp(13));
+            unlock.setBackground(d.shape(brandCoral(),26,0));
+            d.press(unlock,.97f);
+            unlock.setOnClickListener(v -> authenticateAppLock());
+            column.addView(unlock,lp(-2,-2));
+            cover.addView(column,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
+            cover.setElevation(dp(60));
+            host.addView(cover,new FrameLayout.LayoutParams(-1,-1));
+            lockScreen=cover;
+        }
+        handler.post(this::authenticateAppLock);
+    }
+
+    private void authenticateAppLock() {
+        if (!appLocked || lockPrompting || paused || isFinishing() || isDestroyed()) return;
+        if (!AppLock.available(this)) { unlockApp(); return; }
+        lockPrompting=true;
+        BiometricPrompt prompt=new BiometricPrompt(this,getMainExecutor(),new BiometricPrompt.AuthenticationCallback() {
+            @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                lockPrompting=false;
+                unlockApp();
+            }
+            @Override public void onAuthenticationError(int code,CharSequence error) { lockPrompting=false; }
+        });
+        try { prompt.authenticate(AppLock.info(this,t(R.string.applock_prompt),t(R.string.ui_cancel))); }
+        catch (RuntimeException unavailable) { lockPrompting=false; }
+    }
+
+    private void unlockApp() {
+        appLocked=false;
+        processUnlocked=true;
+        lastUnlock=SystemClock.elapsedRealtime();
+        if (lockScreen!=null && host!=null) host.removeView(lockScreen);
+        lockScreen=null;
+    }
+
+    private void chooseAppLock() {
+        boolean on=appLockEnabled();
+        sheet(t(R.string.applock_setting),
+            choice(t(R.string.ui_on),on,() -> {
+                if (!AppLock.available(this)) { message(t(R.string.applock_unavailable)); return; }
+                BiometricPrompt prompt=new BiometricPrompt(this,getMainExecutor(),new BiometricPrompt.AuthenticationCallback() {
+                    @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        processUnlocked=true;
+                        lastUnlock=SystemClock.elapsedRealtime();
+                        change("appLock","true");
+                    }
+                    @Override public void onAuthenticationError(int code,CharSequence error) {}
+                });
+                try { prompt.authenticate(AppLock.info(this,t(R.string.applock_confirm),t(R.string.ui_cancel))); }
+                catch (RuntimeException unavailable) { message(t(R.string.applock_unavailable)); }
+            }),
+            choice(t(R.string.ui_off),!on,() -> change("appLock","false")));
+    }
+
+    private void chooseAppLockDelay() {
+        long delay=appLockDelay();
+        sheet(t(R.string.applock_delay),
+            choice(t(R.string.applock_now),delay==0,() -> change("appLockDelay","0")),
+            choice(t(R.string.applock_30s),delay==30000,() -> change("appLockDelay","30000")),
+            choice(t(R.string.applock_1m),delay==60000,() -> change("appLockDelay","60000")),
+            choice(t(R.string.applock_5m),delay==300000,() -> change("appLockDelay","300000")));
+    }
+
+    private String appLockDelayLabel() {
+        long delay=appLockDelay();
+        return t(delay==0 ? R.string.applock_now : delay==30000 ? R.string.applock_30s : delay==60000 ? R.string.applock_1m : R.string.applock_5m);
+    }
+
     @Override protected void onResume() {
         super.onResume();
         paused=false;
+        if (appLocked) showAppLock();
         if (store!=null) {
             boolean exact=ReminderReceiver.exactAvailable(this);
             if (lastExactAccess==null || lastExactAccess!=exact) ReminderReceiver.refresh(this);
@@ -371,6 +507,7 @@ public final class MainActivity extends FragmentActivity {
         super.onPause();
     }
     @Override protected void onStop() {
+        leftAt=SystemClock.elapsedRealtime();
         if (editor!=null) editor.flush();
         super.onStop();
     }
@@ -567,10 +704,12 @@ public final class MainActivity extends FragmentActivity {
         top.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
         if (home) {
             top.addView(d.button("settings",t(R.string.ui_settings),Color.WHITE,() -> openScreen("settings")),lp(dp(42),dp(46)));
-            top.addView(d.button(gallery?"grid":"list",t(R.string.ui_note_view),Color.WHITE,this::chooseViewMode),lp(dp(42),dp(46)));
+            if (modern()) top.addView(d.button("search",t(R.string.ui_search),Color.WHITE,() -> navigate("search")),lp(dp(42),dp(46)));
+            else top.addView(d.button(gallery?"grid":"list",t(R.string.ui_note_view),Color.WHITE,this::chooseViewMode),lp(dp(42),dp(46)));
             top.addView(d.button("more",t(R.string.ui_sort_and_select),Color.WHITE,this::listActions),lp(dp(42),dp(46)));
         } else {
             top.addView(d.button("settings",t(R.string.ui_settings),Color.WHITE,() -> openScreen("settings")),lp(dp(44),dp(46)));
+            if (modern() && !tab.equals("search")) top.addView(d.button("search",t(R.string.ui_search),Color.WHITE,() -> navigate("search")),lp(dp(42),dp(46)));
         }
         content.addView(top,lp(-1,-2));
         View ornament=new View(this) {
@@ -611,8 +750,8 @@ public final class MainActivity extends FragmentActivity {
         LinearLayout body=d.column(); body.setPadding(noteMargin(),dp(14),noteMargin(),dockHeight()+dp(90));
         scroll.addView(body,new ScrollView.LayoutParams(-1,-2));
         page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        if (!folders.isEmpty()) {
-            LinearLayout sectionHead=d.row(); sectionHead.setPadding(dp(2),0,dp(2),dp(4));
+        {
+            LinearLayout sectionHead=d.row(); sectionHead.setPadding(dp(2),0,dp(2),dp(4)); sectionHead.setGravity(Gravity.CENTER_VERTICAL);
             Design.Glyph chevron=d.button("down",t(homeFoldersExpanded ? R.string.ui_collapse_folders : R.string.ui_expand_folders),d.text,() -> {
                 boolean next=!homeFoldersExpanded;
                 try { store.optionSave("homeFoldersExpanded",Boolean.toString(next)); }
@@ -623,20 +762,24 @@ public final class MainActivity extends FragmentActivity {
             sectionHead.addView(chevron,lp(dp(36),dp(44)));
             sectionHead.addView(new Design.Glyph(this,"folder",d.text),lp(dp(27),dp(27)));
             TextView label=d.label(t(R.string.ui_folders),18,d.text,Design.DISPLAY); label.setTypeface(Design.DISPLAY,android.graphics.Typeface.BOLD);
-            LinearLayout.LayoutParams flp=new LinearLayout.LayoutParams(0,-2,1); flp.setMarginStart(dp(7)); sectionHead.addView(label,flp);
+            LinearLayout.LayoutParams flp=new LinearLayout.LayoutParams(-2,-2); flp.setMarginStart(dp(7)); sectionHead.addView(label,flp);
+            Design.Glyph newFolder=d.button("plus",t(R.string.ui_new_folder),brandCoral(),() -> nameEdit("folders",null,null));
+            newFolder.scale=16; newFolder.setBackground(d.shape(Themes.mix(d.background,brandCoral(),.15f),14,0));
+            LinearLayout.LayoutParams nfp=lp(dp(28),dp(28)); nfp.setMarginStart(dp(9)); sectionHead.addView(newFolder,nfp);
+            sectionHead.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
             TextView see=d.label(t(R.string.ui_see_all)+"  ›",14,brandCoral(),Design.MEDIUM); see.setPadding(dp(10),dp(12),0,dp(12)); see.setOnClickListener(v->navigate("organize")); sectionHead.addView(see,lp(-2,-2));
             body.addView(sectionHead,lp(-1,-2));
             if (homeFoldersExpanded) {
                 LinearLayout row=null; int index=0;
-                for(String folder:folders){
+                for(String folder:FolderPaths.children(folders,"")){
                     if(index%4==0) { row=d.row(); row.setGravity(Gravity.TOP); row.setWeightSum(4); body.addView(row,lp(-1,-2)); }
                     int color=folderColor(folder,index++);
-                    int total=0; for(NotesStore.Note n:notes) if(n.state!=NotesStore.TRASH && folder.equals(n.folder)) total++;
+                    int total=subtreeCount(folder);
                     LinearLayout item=d.column(); item.setGravity(Gravity.CENTER_HORIZONTAL); item.setPadding(dp(3),dp(8),dp(3),dp(8));
                     Design.Glyph icon=new Design.Glyph(this,"folder",color); icon.scale=28;
                     icon.setBackground(d.shape(Themes.mix(d.background,color,.22f),16,0));
                     item.addView(icon,lp(dp(58),dp(58)));
-                    TextView name=d.label(folder,13,d.text,Design.MEDIUM); name.setGravity(Gravity.CENTER); name.setMaxLines(1); name.setEllipsize(TextUtils.TruncateAt.END); name.setPadding(0,dp(6),0,0);
+                    TextView name=d.label(FolderPaths.leaf(folder),13,d.text,Design.MEDIUM); name.setGravity(Gravity.CENTER); name.setMaxLines(1); name.setEllipsize(TextUtils.TruncateAt.END); name.setPadding(0,dp(6),0,0);
                     item.addView(name,lp(-1,-2));
                     TextView amount=d.label(Integer.toString(total),12,d.muted,Design.SANS); amount.setGravity(Gravity.CENTER);
                     item.addView(amount,lp(-1,-2));
@@ -687,6 +830,7 @@ public final class MainActivity extends FragmentActivity {
         LinearLayout top=d.row(); top.setGravity(Gravity.TOP);
         TextView title=d.label(n.label().isEmpty()?t(R.string.ui_no_text):n.label(),16,ink,Design.DISPLAY); title.setTypeface(Design.DISPLAY,android.graphics.Typeface.BOLD); title.setMaxLines(2); title.setEllipsize(TextUtils.TruncateAt.END);
         top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        if(n.important) { Design.Glyph flag=new Design.Glyph(this,"flag",brandCoral()); flag.scale=16; flag.setContentDescription(t(R.string.important_title)); top.addView(flag,lp(dp(24),dp(25))); }
         if(n.pinned) { Design.Glyph pin=new Design.Glyph(this,"pin",ink); pin.scale=16; pin.setContentDescription(t(R.string.ui_pinned)); top.addView(pin,lp(dp(24),dp(25))); }
         Design.Glyph more=d.button("more",t(R.string.ui_note_actions),dim,()->noteActions(n)); more.scale=16; top.addView(more,lp(dp(25),dp(25)));
         card.addView(top,lp(-1,-2));
@@ -869,6 +1013,11 @@ public final class MainActivity extends FragmentActivity {
     }
 
     private void leaveSection() {
+        if (section.equals("folder") && !FolderPaths.parent(filter).isEmpty()) {
+            filter=FolderPaths.parent(filter);
+            selecting=false; selected.clear(); resetList(); showHome(true,-4);
+            return;
+        }
         if (!folderFromHome) { navigate("organize"); return; }
         folderFromHome=false;
         section="";
@@ -876,6 +1025,17 @@ public final class MainActivity extends FragmentActivity {
         listPosition=homeListPosition;
         listOffset=homeListOffset;
         showHome(true,-4);
+    }
+
+    /** Notes in a folder and in all of its subfolders. */
+    private int subtreeCount(String folder) {
+        int total=0;
+        for (NotesStore.Note n:notes) if (n.state!=NotesStore.TRASH && FolderPaths.within(n.folder,folder)) total++;
+        return total;
+    }
+
+    private boolean showSubfolders() {
+        return tab.equals("notes") && section.equals("folder") && !selecting;
     }
 
     private boolean showHomeFolders() {
@@ -887,7 +1047,12 @@ public final class MainActivity extends FragmentActivity {
         header.setPadding(dp(10),0,dp(5),0);
         TextView label=d.label(t(R.string.ui_folders),15,d.text,Design.DISPLAY);
         label.setAccessibilityHeading(true);
-        header.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        header.addView(label,new LinearLayout.LayoutParams(-2,-2));
+        Design.Glyph newFolder=d.button("plus",t(R.string.ui_new_folder),brandCoral(),() -> nameEdit("folders",null,null));
+        newFolder.scale=16; newFolder.setBackground(d.shape(Themes.mix(d.background,brandCoral(),.15f),14,0));
+        LinearLayout.LayoutParams nfp=lp(dp(28),dp(28)); nfp.setMarginStart(dp(9));
+        header.addView(newFolder,nfp);
+        header.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         Design.Glyph chevron=new Design.Glyph(this,"down",d.muted);
         chevron.scale=17;
         chevron.setRotation(homeFoldersExpanded ? 0 : -90);
@@ -943,7 +1108,7 @@ public final class MainActivity extends FragmentActivity {
             tile.addView(new View(this),lp(1,dp(4)));
             tile.addView(text,lp(-1,-2));
         } else tile.addView(text,new LinearLayout.LayoutParams(0,-2,1));
-        TextView name=d.label(folder.name,17,d.text,Design.DISPLAY);
+        TextView name=d.label(FolderPaths.leaf(folder.name),17,d.text,Design.DISPLAY);
         name.setLetterSpacing(-.016f);
         name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
@@ -983,6 +1148,7 @@ public final class MainActivity extends FragmentActivity {
         final List<FolderTile> tiles=new ArrayList<>();
     }
     private static final Object FOLDER_HEADER=new Object();
+    private static final Object SUBFOLDER_HEADER=new Object();
 
     private String sectionTitle() {
         switch (section) {
@@ -991,7 +1157,7 @@ public final class MainActivity extends FragmentActivity {
             case "hidden": return t(R.string.ui_hidden_notes);
             case "archive": return t(R.string.ui_archive);
             case "trash": return t(R.string.ui_recently_deleted);
-            case "folder": return filter;
+            case "folder": return FolderPaths.leaf(filter);
             case "tag": return "#" + filter;
             default: return getString(R.string.launcher_name);
         }
@@ -1004,29 +1170,58 @@ public final class MainActivity extends FragmentActivity {
         footer.addView(stack,new FrameLayout.LayoutParams(-1,-2));
         dock=footer; dockSmall=false;
         boolean onCollections=tab.equals("organize");
-        TextView add=d.label("＋  "+t(onCollections ? R.string.ui_new_folder : R.string.ui_new_note),16,Color.WHITE,Design.MEDIUM);
-        add.setGravity(Gravity.CENTER); add.setPadding(dp(22),0,dp(22),0);
-        add.setBackground(d.shape(brandCoral(),30,0)); add.setElevation(dp(5));
-        add.setOnClickListener(v -> { if (onCollections) nameEdit("folders",null,null); else createNote(); });
-        LinearLayout.LayoutParams ap=lp(-2,dp(54)); ap.gravity=Gravity.END; ap.setMargins(dp(18),0,dp(18),dp(12));
-        stack.addView(add,ap);
+        boolean modern=modern();
+        if (!modern || tab.equals("notes")) {
+            TextView add=d.label("＋  "+t(onCollections && !modern ? R.string.ui_new_folder : R.string.ui_new_note),16,Color.WHITE,Design.MEDIUM);
+            add.setGravity(Gravity.CENTER); add.setPadding(dp(22),0,dp(22),0);
+            add.setBackground(d.shape(brandCoral(),30,0)); add.setElevation(dp(5));
+            add.setOnClickListener(v -> { if (modern) createNote(); else if (onCollections) nameEdit("folders",null,null); else createMenu(); });
+            LinearLayout.LayoutParams ap=lp(-2,dp(54)); ap.gravity=Gravity.END; ap.setMargins(dp(18),0,dp(18),dp(12));
+            stack.addView(add,ap);
+        }
         LinearLayout menu=d.row();
         menu.setPadding(dp(10),dp(5),dp(10),dp(5));
-        menu.setBackgroundColor(Themes.mix(d.background,brandTeal(),.035f));
+        menu.setBackgroundColor(modern() ? d.defaultCard() : Themes.mix(d.background,brandTeal(),.035f));
         menu.setClickable(true);
         navItem(menu,"notes","note",t(R.string.ui_notes));
-        navItem(menu,"organize","collection",t(R.string.ui_collections));
-        navItem(menu,"search","search",t(R.string.ui_search));
+        if (modern) {
+            navItem(menu,"tasks","box",t(R.string.tasks_title));
+            navItem(menu,"vault","lock",t(R.string.vault_title));
+            navItem(menu,"organize","collection",t(R.string.ui_collections));
+        } else {
+            navItem(menu,"organize","collection",t(R.string.ui_collections));
+            navItem(menu,"search","search",t(R.string.ui_search));
+        }
         stack.addView(menu,lp(-1,dockHeight()));
         previousTab=-1;
         host.addView(footer,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
         if (keyboardVisible && tab.equals("search")) footer.setVisibility(View.GONE);
     }
 
+    private boolean modern() { return store!=null && !"classic".equals(store.option("layout","modern")); }
+
+    private void openModule(Class<?> target) {
+        skipLock=true;
+        startActivity(new Intent(this,target));
+        overridePendingTransition(0,0);
+    }
+
     private void shrinkDock(boolean small) { dockSmall=small; } // flat bar stays full size
 
     private void navItem(LinearLayout menu,String key,String glyph,String label) {
         boolean active=tab.equals(key);
+        if (modern()) {
+            String symbol=key.equals("notes") ? "navnotes" : key.equals("tasks") ? "navtasks" : key.equals("vault") ? "navvault" : "navcollections";
+            menu.addView(ModuleUi.navCell(d,symbol,label,active,() -> {
+                if (key.equals("tasks") || key.equals("vault")) {
+                    openModule(key.equals("tasks") ? TasksActivity.class : VaultActivity.class);
+                    return;
+                }
+                if (tab.equals(key) && section.isEmpty() && screen.isEmpty()) return;
+                navigate(key);
+            }),new LinearLayout.LayoutParams(0,-1,1));
+            return;
+        }
         int ink=active ? brandCoral() : d.dark ? d.muted : brandTeal();
         FrameLayout cell=new FrameLayout(this);
         LinearLayout item=d.column();
@@ -1039,17 +1234,23 @@ public final class MainActivity extends FragmentActivity {
         TextView text=d.label(label,12,ink,Design.MEDIUM);
         text.setMaxLines(1); text.setGravity(Gravity.CENTER);
         text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        if (modern()) text.setAutoSizeTextTypeUniformWithConfiguration(8,12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         item.addView(text,lp(-1,-2));
         View line=new View(this);
         line.setBackground(d.shape(active ? brandCoral() : Color.TRANSPARENT,2,0));
         LinearLayout.LayoutParams under=lp(dp(46),dp(3)); under.topMargin=dp(5); item.addView(line,under);
         d.press(item,.93f);
         item.setOnClickListener(v -> {
+            if (key.equals("tasks") || key.equals("vault")) {
+                haptic(v);
+                openModule(key.equals("tasks") ? TasksActivity.class : VaultActivity.class);
+                return;
+            }
             if (tab.equals(key) && section.isEmpty() && screen.isEmpty()) return;
             haptic(v);
             navigate(key);
         });
-        cell.addView(item,new FrameLayout.LayoutParams(dp(78),-1,Gravity.CENTER));
+        cell.addView(item,new FrameLayout.LayoutParams(modern() ? -1 : dp(78),-1,Gravity.CENTER));
         menu.addView(cell,new LinearLayout.LayoutParams(0,-1,1));
     }
     private void navigationSelection(View source) {
@@ -1219,6 +1420,11 @@ public final class MainActivity extends FragmentActivity {
         }
     }
     private boolean contains(String value,String normalized) { return value.toLowerCase(Locale.ROOT).contains(normalized); }
+    /** Pinned notes come first on the home screen and inside folders, tags and the other note lists. */
+    private boolean floatsPinned() {
+        return tab.equals("notes") && !section.equals("trash") && !section.equals("pin");
+    }
+
     private List<NotesStore.Note> filtered() {
         ArrayList<NotesStore.Note> result=new ArrayList<>();
         for (NotesStore.Note n : notes) if (include(n)) result.add(n);
@@ -1226,7 +1432,7 @@ public final class MainActivity extends FragmentActivity {
         if (sort.equals("title")) cmp=Comparator.comparing(NotesStore.Note::label,String.CASE_INSENSITIVE_ORDER);
         else if (sort.equals("created")) cmp=Comparator.comparingLong((NotesStore.Note n) -> n.created).reversed();
         else cmp=Comparator.comparingLong((NotesStore.Note n) -> n.modified).reversed();
-        if (section.isEmpty() && tab.equals("notes")) cmp=Comparator.comparing((NotesStore.Note n) -> !n.pinned).thenComparing(cmp);
+        if (floatsPinned()) cmp=Comparator.comparing((NotesStore.Note n) -> !n.pinned).thenComparing(cmp);
         result.sort(cmp);
         return result;
     }
@@ -1240,7 +1446,7 @@ public final class MainActivity extends FragmentActivity {
         list=null;
         resultArea.removeAllViews();
         List<NotesStore.Note> rows=filtered();
-        if (rows.isEmpty() && !showHomeFolders()) {
+        if (rows.isEmpty() && !showHomeFolders() && !showSubfolders()) {
             View blank=emptyResults();
             resultArea.addView(blank,lp(-1,-1));
             if (hadContent && !wasEmpty) d.enter(blank,dp(3),.995f);
@@ -1369,20 +1575,29 @@ public final class MainActivity extends FragmentActivity {
                     }
                     final int folderColumns=Integer.MAX_VALUE;
                     FolderRow row=null;
-                    for (String name:folders) {
+                    for (String name:FolderPaths.children(folders,"")) {
                         if (row==null || row.tiles.size()==folderColumns) {
                             row=new FolderRow();
                             rows.add(row);
                         }
-                        row.tiles.add(new FolderTile(name,counts.getOrDefault(name,0)));
+                        row.tiles.add(new FolderTile(name,subtreeCount(name)));
                     }
+                }
+            }
+            if (showSubfolders()) {
+                rows.add(SUBFOLDER_HEADER);
+                List<String> kidPaths=FolderPaths.children(folders,filter);
+                if (!kidPaths.isEmpty()) {
+                    FolderRow kids=new FolderRow();
+                    for (String kid:kidPaths) kids.tiles.add(new FolderTile(kid,subtreeCount(kid)));
+                    rows.add(kids);
                 }
             }
             boolean split=tab.equals("notes") && section.isEmpty() && !sort.equals("title");
             String prev=null;
             ArrayList<NotesStore.Note> pair=null;
             for (NotesStore.Note n : notes) {
-                String group = tab.equals("notes") && section.isEmpty() && n.pinned ? t(R.string.ui_pinned) :
+                String group = floatsPinned() && n.pinned ? t(R.string.ui_pinned) :
                     split ? timeGroup(sort.equals("created") ? n.created : n.modified) : "";
                 if (!group.equals(prev)) {
                     if (!group.isEmpty()) rows.add(group);
@@ -1398,9 +1613,10 @@ public final class MainActivity extends FragmentActivity {
         @Override public int getCount() { return rows.size(); }
         @Override public Object getItem(int i) { return rows.get(i); }
         @Override public long getItemId(int i) { return i; }
-        @Override public int getViewTypeCount() { return 5; }
+        @Override public int getViewTypeCount() { return 6; }
         @Override public int getItemViewType(int i) {
             Object item=getItem(i);
+            if (item==SUBFOLDER_HEADER) return 5;
             if (item==FOLDER_HEADER) return 3;
             if (item instanceof FolderRow) return 4;
             return item instanceof String ? 0 : grid ? 2 : 1;
@@ -1408,6 +1624,22 @@ public final class MainActivity extends FragmentActivity {
         @Override public boolean isEnabled(int i) { return false; }
         @Override public View getView(int i,View old,ViewGroup parent) {
             Object item=getItem(i);
+            if (item==SUBFOLDER_HEADER) {
+                LinearLayout line=d.row();
+                line.setGravity(Gravity.CENTER_VERTICAL);
+                line.setPadding(dp(10),dp(6),dp(5),dp(2));
+                TextView label=d.label(t(R.string.ui_subfolders),15,d.text,Design.DISPLAY);
+                label.setAccessibilityHeading(true);
+                line.addView(label,new LinearLayout.LayoutParams(-2,-2));
+                if (FolderPaths.depth(filter)<FolderPaths.MAX_DEPTH) {
+                    Design.Glyph plus=d.button("plus",t(R.string.ui_new_subfolder),brandCoral(),() -> nameEdit("folders",null,null,filter+"/"));
+                    plus.scale=16; plus.setBackground(d.shape(Themes.mix(d.background,brandCoral(),.15f),14,0));
+                    LinearLayout.LayoutParams plusParams=lp(dp(28),dp(28));
+                    plusParams.setMarginStart(dp(9));
+                    line.addView(plus,plusParams);
+                }
+                return line;
+            }
             if (item==FOLDER_HEADER) {
                 LinearLayout line=d.row();
                 line.addView(folderHeader(),new LinearLayout.LayoutParams(0,-2,1));
@@ -1477,7 +1709,7 @@ public final class MainActivity extends FragmentActivity {
         final FrameLayout paper;
         final TextView excerpt, title, date;
         final ImageView previewImage;
-        final Design.Glyph lock, selection, reminder, pinMark;
+        final Design.Glyph lock, selection, reminder, pinMark, flagMark;
         final View fade;
         NotesStore.Note bound;
 
@@ -1516,6 +1748,12 @@ public final class MainActivity extends FragmentActivity {
             reminder.scale=15;
             reminder.setContentDescription(t(R.string.ui_reminder_generic));
             paper.addView(selection,new FrameLayout.LayoutParams(dp(34),dp(34),Gravity.TOP|Gravity.END));
+            flagMark=new Design.Glyph(MainActivity.this,"flag",brandCoral());
+            flagMark.scale=16;
+            flagMark.setContentDescription(t(R.string.important_title));
+            FrameLayout.LayoutParams flagParams=new FrameLayout.LayoutParams(dp(30),dp(30),Gravity.TOP|Gravity.END);
+            flagParams.setMarginEnd(dp(30));
+            paper.addView(flagMark,flagParams);
             pinMark=new Design.Glyph(MainActivity.this,"pin",d.text);
             pinMark.scale=16;
             pinMark.setContentDescription(t(R.string.ui_pinned));
@@ -1583,6 +1821,7 @@ public final class MainActivity extends FragmentActivity {
             excerpt.setTextColor(marked ? d.text : d.inkOn(fill));
             pinMark.color=marked ? d.text : d.inkOn(fill);
             pinMark.setVisibility(!selecting && bound.pinned ? VISIBLE : GONE);
+            flagMark.setVisibility(!selecting && bound.important ? VISIBLE : GONE);
             pinMark.invalidate();
             selection.setVisibility(selecting ? VISIBLE : GONE);
             selection.setSelected(marked);
@@ -1596,7 +1835,7 @@ public final class MainActivity extends FragmentActivity {
     private final class NoteCard extends LinearLayout {
         final TextView title, body, meta, listDate;
         final ImageView image;
-        final Design.Glyph state, lock, selectionMark, reminder, pinMark;
+        final Design.Glyph state, lock, selectionMark, reminder, pinMark, flagMark;
         final LinearLayout row;
         final boolean tiled;
         final int cornerRadius;
@@ -1626,6 +1865,9 @@ public final class MainActivity extends FragmentActivity {
             LinearLayout headline=d.row();
             title=d.label("",17,d.text,Design.DISPLAY); title.setTypeface(title.getTypeface(),android.graphics.Typeface.BOLD); title.setLetterSpacing(-.016f); title.setLineSpacing(dp(2),1f); title.setMaxLines(tiled || getResources().getConfiguration().screenWidthDp < 380 ? 2 : 1); title.setEllipsize(TextUtils.TruncateAt.END);
             headline.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+            flagMark=new Design.Glyph(MainActivity.this,"flag",brandCoral()); flagMark.scale=15;
+            flagMark.setContentDescription(t(R.string.important_title));
+            headline.addView(flagMark,lp(dp(24),dp(21)));
             pinMark=new Design.Glyph(MainActivity.this,"pin",d.text); pinMark.scale=15;
             pinMark.setContentDescription(t(R.string.ui_pinned));
             headline.addView(pinMark,lp(dp(24),dp(21)));
@@ -1723,6 +1965,7 @@ public final class MainActivity extends FragmentActivity {
             if (listDate!=null) listDate.setTextColor(dim);
             state.color=dim; lock.color=dim; reminder.color=dim; selectionMark.color=ink; pinMark.color=ink;
             pinMark.setVisibility(!selecting && bound.pinned ? View.VISIBLE : View.GONE);
+            flagMark.setVisibility(bound.important ? View.VISIBLE : View.GONE);
             state.invalidate(); lock.invalidate(); reminder.invalidate(); selectionMark.invalidate(); pinMark.invalidate();
             row.setSelected(chosen);
         }
@@ -1774,7 +2017,204 @@ public final class MainActivity extends FragmentActivity {
             : java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM,locale())).format(new Date(time));
     }
 
+    // ------------------------------------------------------------------ modern Collections page
+
+    private static final class LibraryEntry {
+        final String key, glyph, title, count;
+        final int color;
+        final Runnable action;
+        LibraryEntry(String key,String glyph,String title,String count,int color,Runnable action) {
+            this.key=key; this.glyph=glyph; this.title=title; this.count=count; this.color=color; this.action=action;
+        }
+    }
+
+    private List<String> savedOrder(String key) {
+        ArrayList<String> out=new ArrayList<>();
+        try {
+            org.json.JSONArray rows=new org.json.JSONArray(store.option(key,"[]"));
+            for (int i=0;i<rows.length();i++) out.add(rows.getString(i));
+        } catch (org.json.JSONException ignored) {}
+        return out;
+    }
+
+    private void saveOrder(String key,List<String> keys) {
+        try { store.optionSave(key,new org.json.JSONArray(keys).toString()); }
+        catch (RuntimeException e) { failure(t(R.string.ui_couldn_t_save_the_setting),e); }
+    }
+
+    private LinearLayout segmented(boolean grid,Consumer<Boolean> pick) {
+        LinearLayout box=d.row();
+        box.setPadding(dp(3),dp(3),dp(3),dp(3));
+        box.setBackground(d.shape(Themes.mix(d.background,brandTeal(),.08f),18,0));
+        for (int i=0;i<2;i++) {
+            boolean isGrid=i==0, on=isGrid==grid;
+            FrameLayout cell=new FrameLayout(this);
+            cell.setBackground(d.shape(on ? brandTeal() : Color.TRANSPARENT,15,0));
+            Design.Glyph glyph=new Design.Glyph(this,isGrid ? "grid" : "list",on ? Color.WHITE : d.muted);
+            glyph.scale=20;
+            cell.addView(glyph,new FrameLayout.LayoutParams(dp(44),dp(36),Gravity.CENTER));
+            cell.setContentDescription(t(isGrid ? R.string.ui_grid : R.string.ui_list));
+            d.press(cell,.94f);
+            cell.setOnClickListener(v -> { if (!on) pick.accept(isGrid); });
+            box.addView(cell,lp(dp(52),dp(36)));
+        }
+        return box;
+    }
+
+    private TextView collectionsTitle(String value) {
+        TextView title=d.heading(value,24,d.dark ? d.text : brandTeal());
+        title.setTypeface(Design.DISPLAY,android.graphics.Typeface.BOLD);
+        title.setAccessibilityHeading(true);
+        return title;
+    }
+
+    private View moduleCard(String key,String glyph,String title,String subtitle,int color,ReorderGrid grid,Runnable action,Runnable more) {
+        LinearLayout card=d.row();
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPaddingRelative(dp(2),0,dp(6),0);
+        card.setTag(key);
+        int fill=d.dark ? d.panel : Themes.mix(d.background,brandTeal(),.04f);
+        int edge=d.dark ? d.line : Themes.mix(d.background,brandTeal(),.08f);
+        card.setBackground(d.shape(fill,14,edge));
+        Design.Glyph grip=new Design.Glyph(this,"grip",Themes.mix(d.muted,d.background,.35f));
+        grip.scale=16;
+        grip.setContentDescription(t(R.string.collections_drag_hint));
+        grip.setOnTouchListener((view,event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: grid.startDrag(card,event.getRawX(),event.getRawY()); return true;
+                case MotionEvent.ACTION_MOVE: grid.dragTo(event.getRawX(),event.getRawY()); return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: grid.drop(); return true;
+                default: return false;
+            }
+        });
+        card.addView(grip,lp(dp(22),dp(48)));
+        FrameLayout tile=new FrameLayout(this);
+        tile.setBackground(d.shape(color,11,0));
+        Design.Glyph icon=new Design.Glyph(this,glyph,Color.WHITE);
+        icon.scale=19;
+        tile.addView(icon,new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER));
+        LinearLayout.LayoutParams tileParams=lp(dp(34),dp(34));
+        tileParams.setMarginEnd(dp(9));
+        card.addView(tile,tileParams);
+        LinearLayout text=d.column();
+        text.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name=d.label(title,14,d.text,Design.MEDIUM);
+        name.setMaxLines(1);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        TextView sub=d.label(subtitle,12,d.muted,Design.SANS);
+        sub.setMaxLines(1);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        text.addView(name,lp(-1,-2));
+        text.addView(sub,lp(-1,-2));
+        card.addView(text,new LinearLayout.LayoutParams(0,-2,1));
+        Design.Glyph next=new Design.Glyph(this,"next",d.muted);
+        next.scale=12;
+        card.addView(next,lp(dp(18),dp(36)));
+        d.press(card,.985f);
+        card.setOnClickListener(v -> action.run());
+        if (more!=null) onLongPress(card,v -> { more.run(); return true; });
+        return card;
+    }
+
+    private interface CardFactory { View make(String key,int index,ReorderGrid grid); }
+
+    /** Folders and tags share one header (title, grid / list switch, add button) and one reorderable card list. */
+    private void collectionSection(LinearLayout content,String title,String viewKey,String orderKey,List<String> keys,
+                                   String emptyText,String addLabel,Runnable add,CardFactory factory) {
+        boolean grid=!"list".equals(store.option(viewKey,"list"));
+        LinearLayout bar=d.row();
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.addView(collectionsTitle(title),new LinearLayout.LayoutParams(0,-2,1));
+        bar.addView(segmented(grid,asGrid -> change(viewKey,asGrid ? "grid" : "list")));
+        Design.Glyph plus=d.button("plus",addLabel,d.dark ? d.text : brandTeal(),add);
+        plus.scale=19;
+        plus.setBackground(d.shape(Themes.mix(d.background,brandTeal(),.08f),18,0));
+        LinearLayout.LayoutParams plusParams=lp(dp(36),dp(36));
+        plusParams.setMarginStart(dp(8));
+        bar.addView(plus,plusParams);
+        LinearLayout.LayoutParams barParams=lp(-1,-2);
+        barParams.topMargin=dp(22);
+        barParams.bottomMargin=dp(8);
+        content.addView(bar,barParams);
+        if (keys.isEmpty()) {
+            TextView none=d.label(emptyText,14,d.muted,Design.SANS);
+            none.setPadding(dp(4),dp(4),dp(4),dp(8));
+            content.addView(none,lp(-1,-2));
+            return;
+        }
+        ArrayList<String> sorted=new ArrayList<>();
+        for (String key:savedOrder(orderKey)) for (String candidate:keys) if (candidate.equals(key) && !sorted.contains(candidate)) sorted.add(candidate);
+        for (String candidate:keys) if (!sorted.contains(candidate)) sorted.add(candidate);
+        ReorderGrid cards=new ReorderGrid(this,grid ? 2 : 1,dp(grid ? 54 : 50),dp(8));
+        for (int i=0;i<sorted.size();i++) cards.addView(factory.make(sorted.get(i),i,cards));
+        cards.setListener(order -> saveOrder(orderKey,order));
+        content.addView(cards,lp(-1,-2));
+    }
+
+    private void buildModernCollections(LinearLayout parent) {
+        ScrollView scroll=new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout content=d.column();
+        content.setPadding(dp(14),dp(12),dp(14),dockHeight()+dp(36));
+        scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
+        parent.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+
+        // Library toolbar: view switcher + hint
+        boolean libraryGrid=!"list".equals(store.option("libraryView","grid"));
+        LinearLayout bar=d.row();
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.addView(segmented(libraryGrid,grid -> change("libraryView",grid ? "grid" : "list")));
+        bar.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        Design.Glyph sortGlyph=new Design.Glyph(this,"sort",d.muted);
+        sortGlyph.scale=18;
+        bar.addView(sortGlyph,lp(dp(24),dp(24)));
+        TextView hint=d.label(t(R.string.collections_drag_hint),14,d.muted,Design.SANS);
+        hint.setPadding(dp(6),0,dp(4),0);
+        bar.addView(hint,lp(-2,-2));
+        content.addView(bar,lp(-1,-2));
+        TextView libraryTitle=collectionsTitle(t(R.string.ui_library));
+        libraryTitle.setPadding(dp(2),dp(16),0,dp(10));
+        content.addView(libraryTitle,lp(-1,-2));
+
+        int openTasks=0;
+        try {
+            TasksStore tasks=new TasksStore(this);
+            tasks.load();
+            tasks.rollover();
+            for (TaskItem task:tasks.items) if (!task.isCompleted) openTasks++;
+        } catch (RuntimeException ignored) {}
+        ArrayList<LibraryEntry> all=new ArrayList<>();
+        all.add(new LibraryEntry("all","note",t(R.string.ui_all_notes),Integer.toString(count(n -> n.state==NotesStore.ACTIVE)),0xff0f766e,() -> navigate("notes")));
+        all.add(new LibraryEntry("pin","pin",t(R.string.ui_pinned),Integer.toString(count(n -> n.state==NotesStore.ACTIVE && n.pinned)),0xffef5a3c,() -> navigateFilter("pin","")));
+        all.add(new LibraryEntry("hidden","eye-off",t(R.string.ui_hidden_notes),Integer.toString(count(n -> n.state!=NotesStore.TRASH && n.hideHome)),0xff8e8ca8,() -> navigateFilter("hidden","")));
+        all.add(new LibraryEntry("favorite","star",t(R.string.ui_favorites),Integer.toString(count(n -> n.state!=NotesStore.TRASH && n.favorite)),0xfff5a524,() -> navigateFilter("favorite","")));
+        all.add(new LibraryEntry("archive","archive",t(R.string.ui_archive),Integer.toString(count(n -> n.state==NotesStore.ARCHIVE)),0xff0e7490,() -> navigateFilter("archive","")));
+        all.add(new LibraryEntry("trash","trash",t(R.string.ui_recently_deleted),Integer.toString(count(n -> n.state==NotesStore.TRASH)),0xffe5533d,() -> navigateFilter("trash","")));
+        all.add(new LibraryEntry("tasks","box",t(R.string.tasks_title),Integer.toString(openTasks),0xff0f766e,() -> openModule(TasksActivity.class)));
+        all.add(new LibraryEntry("vault","lock",t(R.string.vault_title),t(R.string.collections_encrypted),0xffef5a3c,() -> openModule(VaultActivity.class)));
+        ArrayList<LibraryEntry> ordered=new ArrayList<>();
+        for (String key:savedOrder("libraryOrder")) for (LibraryEntry entry:all) if (entry.key.equals(key) && !ordered.contains(entry)) ordered.add(entry);
+        for (LibraryEntry entry:all) if (!ordered.contains(entry)) ordered.add(entry);
+        ReorderGrid libraryGridView=new ReorderGrid(this,libraryGrid ? 2 : 1,dp(libraryGrid ? 54 : 50),dp(8));
+        for (LibraryEntry entry:ordered)
+            libraryGridView.addView(moduleCard(entry.key,entry.glyph,entry.title,entry.count,entry.color,libraryGridView,entry.action,null));
+        libraryGridView.setListener(keys -> saveOrder("libraryOrder",keys));
+        content.addView(libraryGridView,lp(-1,-2));
+
+        collectionSection(content,t(R.string.ui_folders),"folderView","folderOrder",FolderPaths.children(folders,""),
+            t(R.string.ui_no_folders_yet),t(R.string.ui_new_folder),() -> nameEdit("folders",null,null),
+            (path,index,cards) -> moduleCard(path,"folder",FolderPaths.leaf(path),noteCount(subtreeCount(path)),
+                folderColor(path,index),cards,() -> navigateFilter("folder",path),() -> collectionActions("folders",path)));
+        collectionSection(content,t(R.string.ui_tags),"tagView","tagOrder",new ArrayList<>(tags),
+            t(R.string.ui_no_tags_yet),t(R.string.ui_new_tag),() -> nameEdit("tags",null,null),
+            (tag,index,cards) -> moduleCard(tag,"tag","#"+tag,noteCount(count(n -> n.state!=NotesStore.TRASH && n.tags.contains(tag))),
+                index%2==0 ? 0xff0e7490 : 0xff8e8ca8,cards,() -> navigateFilter("tag",tag),() -> collectionActions("tags",tag)));
+    }
+
     private void buildOrganization(LinearLayout parent) {
+        if (modern()) { buildModernCollections(parent); return; }
         ScrollView scroll=new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout content=d.column();
@@ -1790,7 +2230,7 @@ public final class MainActivity extends FragmentActivity {
         collectionRow(library,"trash",t(R.string.ui_recently_deleted),count(n -> n.state==NotesStore.TRASH),() -> navigateFilter("trash",""),null);
         LinearLayout folderGroup=collectionGroup(content,t(R.string.ui_folders),t(R.string.ui_new_folder),() -> nameEdit("folders",null,null));
         if (folders.isEmpty()) groupHint(folderGroup,t(R.string.ui_no_folders_yet));
-        for(String folder:folders) collectionRow(folderGroup,"folder",folder,count(n -> n.state!=NotesStore.TRASH && n.folder.equals(folder)),() -> navigateFilter("folder",folder),() -> collectionActions("folders",folder));
+        for(String folder:FolderPaths.ordered(folders)) collectionRow(folderGroup,"folder",FolderPaths.leaf(folder),subtreeCount(folder),() -> navigateFilter("folder",folder),() -> collectionActions("folders",folder),folder,FolderPaths.depth(folder));
         LinearLayout tagGroup=collectionGroup(content,t(R.string.ui_tags),t(R.string.ui_new_tag),() -> nameEdit("tags",null,null));
         if (tags.isEmpty()) groupHint(tagGroup,t(R.string.ui_no_tags_yet));
         for(String tag:tags) collectionRow(tagGroup,"tag",tag,count(n -> n.state!=NotesStore.TRASH && n.tags.contains(tag)),() -> navigateFilter("tag",tag),() -> collectionActions("tags",tag));
@@ -1837,16 +2277,19 @@ public final class MainActivity extends FragmentActivity {
         hint.setPadding(dp(16),dp(8),dp(16),dp(8)); parent.addView(hint,lp(-1,-2));
     }
     private void collectionRow(LinearLayout parent,String glyph,String title,int number,Runnable action,Runnable more) {
+        collectionRow(parent,glyph,title,number,action,more,title,0);
+    }
+    private void collectionRow(LinearLayout parent,String glyph,String title,int number,Runnable action,Runnable more,String key,int depth) {
         addSettingDivider(parent);
         LinearLayout entry=d.row();
         LinearLayout main=menuRow("",title,Integer.toString(number),d.text,action);
         boolean folder=glyph.equals("folder");
-        int color=folder ? folderColor(title,folders.headSet(title).size()) : parent.getChildCount()%4<2 ? brandMint() : brandCoral();
+        int color=folder ? folderColor(key,folders.headSet(key).size()) : parent.getChildCount()%4<2 ? brandMint() : brandCoral();
         Design.Glyph badge=new Design.Glyph(this,glyph,folder ? color : d.dark ? d.text : brandTeal());
         badge.setBackground(d.shape(Themes.mix(d.background,color,folder ? .24f : .65f),10,0));
         LinearLayout.LayoutParams bp=lp(dp(38),dp(38)); bp.setMarginEnd(dp(8)); main.addView(badge,0,bp);
         main.setMinimumHeight(dp(54));
-        main.setPadding(dp(8),dp(4),dp(more==null ? 8 : 2),dp(4));
+        main.setPaddingRelative(dp(8+18*depth),dp(4),dp(more==null ? 8 : 2),dp(4));
         entry.addView(main,new LinearLayout.LayoutParams(0,-2,1));
         if (more == null) {
             Design.Glyph next=new Design.Glyph(this,"next",d.muted);
@@ -1887,6 +2330,8 @@ public final class MainActivity extends FragmentActivity {
     }
     private void collectionActions(String key,String name) {
         ArrayList<Item> items=new ArrayList<>();
+        if (key.equals("folders") && FolderPaths.depth(name)<FolderPaths.MAX_DEPTH)
+            items.add(item("plus",t(R.string.ui_new_subfolder),() -> handler.post(() -> nameEdit("folders",null,null,name+"/"))));
         items.add(item("edit",t(R.string.ui_rename),() -> nameEdit(key,name,null)));
         if (key.equals("folders")) items.add(item("edit",t(R.string.ui_icon_color),() -> handler.post(() -> folderColorSheet(name))));
         items.add(danger("trash",t(R.string.ui_delete),() -> {
@@ -1894,11 +2339,11 @@ public final class MainActivity extends FragmentActivity {
                 else confirm(t(R.string.ui_delete_named,name),t(R.string.ui_this_tag_will_be_removed_from),
                     t(R.string.ui_delete),() -> renameCollection(key,name,null));
             }));
-        sheet(name,items.toArray(new Item[0]));
+        sheet(key.equals("folders") ? FolderPaths.leaf(name) : name,items.toArray(new Item[0]));
     }
 
     private boolean belongsToFolder(NotesStore.Note note,String folder) {
-        return note.state!=NotesStore.TRASH && folder.equalsIgnoreCase(note.folder);
+        return note.state!=NotesStore.TRASH && FolderPaths.within(note.folder,folder);
     }
 
     private void confirmFolderTrash(String folder) {
@@ -1920,27 +2365,44 @@ public final class MainActivity extends FragmentActivity {
     }
 
     private void trashFolder(String folder,byte[] key) {
+        // The folder and every subfolder, deepest first, so nothing is left orphaned.
+        ArrayList<String> targets=new ArrayList<>();
+        for (String name:folders) if (FolderPaths.within(name,folder)) targets.add(name);
+        targets.sort((first,second) -> Integer.compare(FolderPaths.depth(second),FolderPaths.depth(first)));
         background(t(R.string.ui_delete),() -> {
-            try { return store.trashFolder(folder,key); }
+            try {
+                ArrayList<NotesStore.Note> all=new ArrayList<>();
+                for (String target:targets) all.addAll(store.trashFolder(target,key));
+                return all;
+            }
             finally { if (key!=null) Vault.forget(key); }
         },result -> {
             @SuppressWarnings("unchecked") List<NotesStore.Note> moved=(List<NotesStore.Note>)result;
             moved.forEach(row -> { replaceRow(row); ReminderReceiver.cancel(this,row.id); });
-            folders.remove(folder);
-            if (section.equals("folder") && filter.equalsIgnoreCase(folder)) leaveSection();
+            folders.removeIf(name -> FolderPaths.within(name,folder));
+            if (section.equals("folder") && FolderPaths.within(filter,folder)) leaveSection();
             else showHome(true);
             message(t(R.string.ui_folder_deleted));
         },error -> failure(t(R.string.ui_couldn_t_update_the_collection),error));
     }
 
-    private void nameEdit(String key,String old,Consumer<String> callback) {
+    private void nameEdit(String key,String old,Consumer<String> callback) { nameEdit(key,old,callback,null); }
+
+    /** For folders the text is the full path: "Parent/Child" creates or moves a folder inside another one. */
+    private void nameEdit(String key,String old,Consumer<String> callback,String prefill) {
         boolean folder=key.equals("folders");
-        String name = old == null ? folder ? t(R.string.ui_new_folder) : t(R.string.ui_new_tag) : t(R.string.ui_rename);
-        input(name,folder ? t(R.string.ui_folder_name) : t(R.string.ui_tag_name),old == null ? "" : old,value -> {
-            String clean=value.trim();
+        boolean sub=folder && old==null && prefill!=null && !prefill.isEmpty();
+        String name = old == null ? folder ? t(sub ? R.string.ui_new_subfolder : R.string.ui_new_folder) : t(R.string.ui_new_tag) : t(R.string.ui_rename);
+        String start=old!=null ? old : prefill!=null ? prefill : "";
+        input(name,folder ? t(R.string.ui_folder_name) : t(R.string.ui_tag_name),start,value -> {
+            String clean=folder ? FolderPaths.clean(value) : value.trim();
             if (!folder && clean.startsWith("#")) clean=clean.substring(1);
-            if (clean.isEmpty() || clean.length()>70 || !folder && !clean.matches("[\\p{L}\\p{N}_-]+(/[\\p{L}\\p{N}_-]+)*")) {
+            if (clean.isEmpty() || clean.length()>(folder ? 200 : 70) || !folder && !clean.matches("[\\p{L}\\p{N}_-]+(/[\\p{L}\\p{N}_-]+)*")) {
                 message(folder ? t(R.string.ui_enter_a_name_up_to_70) : t(R.string.ui_use_letters_numbers_hyphens_underscores_or));
+                return;
+            }
+            if (folder && old!=null && FolderPaths.isDescendant(clean,old)) {
+                message(t(R.string.ui_folder_inside_itself));
                 return;
             }
             TreeSet<String> names=folder ? folders : tags;
@@ -1949,29 +2411,55 @@ public final class MainActivity extends FragmentActivity {
                 else message(t(R.string.ui_that_name_is_already_in_use));
                 return;
             }
+            if (folder && old!=null && old.equals(clean)) return;
             if (renameCollection(key,old,clean) && callback != null) callback.accept(clean);
         });
     }
+
+    private static String movedPath(String path,String old,String next) {
+        return path.equalsIgnoreCase(old) ? next : next+path.substring(old.length());
+    }
+
     private boolean renameCollection(String key,String old,String next) {
-        TreeSet<String> names=key.equals("folders") ? folders : tags;
+        boolean isFolder=key.equals("folders");
+        TreeSet<String> names=isFolder ? folders : tags;
         TreeSet<String> updated=new TreeSet<>(names);
-        if (old != null) updated.remove(old);
-        if (next != null) updated.add(next);
+        Map<String,String> moves=new LinkedHashMap<>();
+        if (isFolder && old!=null && next!=null) {
+            // Renaming or moving a folder carries all of its subfolders along.
+            moves.put(old,next);
+            for (String name:names) if (FolderPaths.isDescendant(name,old)) moves.put(name,movedPath(name,old,next));
+            for (String previous:moves.keySet()) updated.remove(previous);
+            updated.addAll(moves.values());
+        } else {
+            if (old != null) updated.remove(old);
+            if (next != null) updated.add(next);
+        }
+        if (isFolder && next!=null) {
+            for (String parent=FolderPaths.parent(next);!parent.isEmpty();parent=FolderPaths.parent(parent)) updated.add(parent);
+        }
         ArrayList<NotesStore.Note> changed=new ArrayList<>();
         if (old != null) for (NotesStore.Note n : notes) {
-            if (key.equals("folders")) {
-                if (n.folder.equalsIgnoreCase(old)) {
-                    n.folder=next == null ? "" : next; changed.add(n);
+            if (isFolder) {
+                if (next!=null && FolderPaths.within(n.folder,old)) {
+                    n.folder=movedPath(n.folder,old,next); changed.add(n);
+                } else if (next==null && n.folder.equalsIgnoreCase(old)) {
+                    n.folder=""; changed.add(n);
                 }
             } else if (n.tags.removeIf(t -> t.equalsIgnoreCase(old))) {
                 if (next != null) n.tags.add(next); changed.add(n);
             }
         }
         try {
-            store.namesSave(key,updated,changed,old,next);
-            if (key.equals("folders") && old!=null && next!=null)
-                store.optionSave("folderColor:"+next.toLowerCase(Locale.ROOT),store.option("folderColor:"+old.toLowerCase(Locale.ROOT),""));
-            if (key.equals("folders")) folders=updated; else tags=updated;
+            if (isFolder && !moves.isEmpty()) {
+                store.renameFolders(moves,updated,changed);
+                for (Map.Entry<String,String> move:moves.entrySet())
+                    store.optionSave("folderColor:"+move.getValue().toLowerCase(Locale.ROOT),store.option("folderColor:"+move.getKey().toLowerCase(Locale.ROOT),""));
+            } else {
+                store.namesSave(key,updated,changed,old,next);
+            }
+            if (isFolder) folders=updated; else tags=updated;
+            if (isFolder && old!=null && next!=null && section.equals("folder") && FolderPaths.within(filter,old)) filter=movedPath(filter,old,next);
         } catch (RuntimeException e) {
             load(); failure(t(R.string.ui_couldn_t_update_the_collection),e); return false;
         }
@@ -2068,6 +2556,7 @@ public final class MainActivity extends FragmentActivity {
 
     private void replaceRow(NotesStore.Note row) {
         persisted.add(row.id);
+        NoteNotifications.refresh(this,row);
         for (int i=0;i<notes.size();i++) {
             if (row.id.equals(notes.get(i).id)) {
                 notes.set(i,row);
@@ -2272,7 +2761,7 @@ public final class MainActivity extends FragmentActivity {
     private interface KeyAction { void run(byte[] key) throws Exception; }
 
     private void protectRecents() {
-        if (Build.VERSION.SDK_INT>=33 && folders!=null && store.hasPassword()) setRecentsScreenshotEnabled(false);
+        if (Build.VERSION.SDK_INT>=33 && folders!=null && (store.hasPassword() || appLockEnabled())) setRecentsScreenshotEnabled(false);
     }
 
     private void releaseProtectingWindow() {
@@ -2920,6 +3409,9 @@ public final class MainActivity extends FragmentActivity {
         if (editor==null) actions.add(item("box",t(R.string.ui_select_note),() -> toggleSelection(n)));
         actions.add(item("pin",n.pinned ? t(R.string.ui_unpin) : t(R.string.ui_pin),() -> mutate(Collections.singletonList(n),a -> a.pinned=!a.pinned)));
         actions.add(item("star",n.favorite ? t(R.string.ui_remove_from_favorites) : t(R.string.ui_add_to_favorites),() -> mutate(Collections.singletonList(n),a -> a.favorite=!a.favorite)));
+        actions.add(item("flag",t(n.important ? R.string.important_remove : R.string.important_mark),() -> toggleImportant(n)));
+        if (NoteNotifications.canPin(n) && persisted.contains(n.id))
+            actions.add(item("shade",t(NoteNotifications.isPinned(this,n.id) ? R.string.pinned_remove_action : R.string.pinned_add_action),() -> toggleNotificationPin(n)));
         if (editor==null) actions.add(item("bell",t(R.string.ui_remind_me),() -> handler.post(() -> reminderSheet(n))));
         actions.add(groupStart(item("folder",t(R.string.ui_move_to_folder),() -> move(Collections.singletonList(n)))));
         actions.add(item("box",t(n.hideHome ? R.string.ui_show_on_home : R.string.ui_hide_from_home),() -> mutate(Collections.singletonList(n),a -> a.hideHome=!a.hideHome)));
@@ -3101,6 +3593,13 @@ public final class MainActivity extends FragmentActivity {
 
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants) {
         super.onRequestPermissionsResult(request,permissions,grants);
+        if (request==PIN_NOTIFICATIONS) {
+            NotesStore.Note target=pendingPinId==null ? null : find(pendingPinId);
+            pendingPinId=null;
+            if (target!=null && ReminderReceiver.permitted(this) && NoteNotifications.pin(this,target)) message(t(R.string.pinned_added));
+            else message(t(R.string.ui_reminder_permission));
+            return;
+        }
         if (request!=REMINDER_NOTIFICATIONS) return;
         if (ReminderReceiver.permitted(this)) handler.post(this::offerExactReminders);
         else message(t(R.string.ui_reminder_permission));
@@ -3115,10 +3614,43 @@ public final class MainActivity extends FragmentActivity {
         });
     }
 
+    private void toggleImportant(NotesStore.Note n) {
+        boolean on=!n.important;
+        if (!mutate(Collections.singletonList(n),a -> a.important=on)) return;
+        if (on && n.reminder.isEmpty()) handler.post(() -> reminderSheet(n));
+        else if (!on) ReminderReceiver.acknowledge(this,n.id);
+    }
+
+    /** Pins a short preview of the note in the notification shade, or removes it again. */
+    private void toggleNotificationPin(NotesStore.Note n) {
+        if (editor!=null) editor.flush();
+        if (NoteNotifications.isPinned(this,n.id)) {
+            NoteNotifications.unpin(this,n.id);
+            message(t(R.string.pinned_removed));
+            return;
+        }
+        if (Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                !=android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            pendingPinId=n.id;
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},PIN_NOTIFICATIONS);
+            return;
+        }
+        if (NoteNotifications.pin(this,n)) message(t(R.string.pinned_added));
+        else message(t(R.string.ui_reminder_permission));
+    }
+
     private void listActions() {
-        sheet(t(R.string.ui_note_list),item("list",t(R.string.ui_sort),this::sorting),
-            item("box",t(R.string.ui_select_notes),this::startSelection),
-            editorChoice("note","Show All Notes",showAll,() -> change("showAll",String.valueOf(!showAll))));
+        ArrayList<Item> options=new ArrayList<>();
+        if (section.equals("folder")) {
+            if (FolderPaths.depth(filter)<FolderPaths.MAX_DEPTH)
+                options.add(item("folder",t(R.string.ui_new_subfolder),() -> handler.post(() -> nameEdit("folders",null,null,filter+"/"))));
+            options.add(item("edit",t(R.string.ui_folder_actions),() -> { String current=filter; handler.post(() -> collectionActions("folders",current)); }));
+        }
+        if (modern()) options.add(item("grid",t(R.string.ui_note_view),this::chooseViewMode));
+        options.add(item("list",t(R.string.ui_sort),this::sorting));
+        options.add(item("box",t(R.string.ui_select_notes),this::startSelection));
+        options.add(editorChoice("note","Show All Notes",showAll,() -> change("showAll",String.valueOf(!showAll))));
+        sheet(t(R.string.ui_note_list),options.toArray(new Item[0]));
     }
     private void batchActions() {
         ArrayList<NotesStore.Note> targets=new ArrayList<>();
@@ -3303,6 +3835,9 @@ public final class MainActivity extends FragmentActivity {
         scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
         page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout appearance=settingGroup(content,t(R.string.ui_appearance));
+        setting(appearance,"collection",0xff4f9d9a,t(R.string.layout_setting),t(modern() ? R.string.layout_modern : R.string.layout_classic),() ->
+            sheet(t(R.string.layout_setting),choice(t(R.string.layout_modern),modern(),() -> change("layout","modern")),
+                choice(t(R.string.layout_classic),!modern(),() -> change("layout","classic"))));
         setting(appearance,"theme",0xff7397d0,t(R.string.ui_theme),themeLabel(),() -> sheet(t(R.string.ui_theme),choice(t(R.string.ui_system_default),theme.equals("system"),() -> change("theme","system")),
             choice(t(R.string.ui_light),theme.equals("light"),() -> change("theme","light")),
             choice(t(R.string.ui_dark),theme.equals("dark"),() -> change("theme","dark")),
@@ -3319,6 +3854,10 @@ public final class MainActivity extends FragmentActivity {
         setting(appearance,"pulse",0xffb78bc5,t(R.string.ui_interface_motion),t(motion ? R.string.ui_on : R.string.ui_off),() ->
             sheet(t(R.string.ui_interface_motion),choice(t(R.string.ui_on),motion,() -> change("interfaceMotion","true")),
                 choice(t(R.string.ui_off),!motion,() -> change("interfaceMotion","false"))));
+        LinearLayout security=settingGroup(content,t(R.string.applock_group));
+        boolean lockOn=appLockEnabled();
+        setting(security,"fingerprint",0xff6eaaa6,t(R.string.applock_setting),t(lockOn ? R.string.ui_on : R.string.ui_off),this::chooseAppLock);
+        if (lockOn) setting(security,"clock",0xff9099ae,t(R.string.applock_delay),appLockDelayLabel(),this::chooseAppLockDelay);
         LinearLayout editing=settingGroup(content,t(R.string.ui_editor));
         setting(editing,"text",0xff7b9ed4,t(R.string.ui_text_size),size+" sp",() -> sheet(t(R.string.ui_text_size),choice(t(R.string.ui_compact_16_sp),size==16,() -> change("size","16")),
             choice(t(R.string.ui_default_18_sp),size==18,() -> change("size","18")),choice(t(R.string.ui_large_21_sp),size==21,() -> change("size","21")),
@@ -3351,8 +3890,8 @@ public final class MainActivity extends FragmentActivity {
         feedbackRow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         feedbackRow.setOnClickListener(view -> feedback.performClick());
         editing.addView(feedbackRow,lp(-1,-2));
-        LinearLayout security=settingGroup(content,t(R.string.ui_security));
-        setting(security,"lock",0xff9099ae,store.hasPassword() ? t(R.string.ui_change_password) : t(R.string.ui_set_password),
+        LinearLayout security2=settingGroup(content,t(R.string.ui_security));
+        setting(security2,"lock",0xff9099ae,store.hasPassword() ? t(R.string.ui_change_password) : t(R.string.ui_set_password),
             store.hasPassword() ? t(R.string.ui_note_protection_2) : "",this::settingsPassword);
         int available=store.hasPassword() ? BiometricVault.availability(this) : BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE;
         if (biometricEnabled() || available==BiometricManager.BIOMETRIC_SUCCESS
@@ -3360,7 +3899,7 @@ public final class MainActivity extends FragmentActivity {
             int status=available==BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ? R.string.ui_biometric_not_enrolled
                 : available!=BiometricManager.BIOMETRIC_SUCCESS ? R.string.ui_biometric_unavailable
                 : biometricEnabled() ? R.string.ui_on : R.string.ui_off;
-            setting(security,"fingerprint",0xff9099ae,t(R.string.ui_biometrics),t(status),this::settingsBiometric);
+            setting(security2,"fingerprint",0xff9099ae,t(R.string.ui_biometrics),t(status),this::settingsBiometric);
         }
         LinearLayout data=settingGroup(content,t(R.string.ui_data));
         setting(data,"share",0xff7397d0,t(R.string.ui_export_all_notes),"",this::massExport);
@@ -3817,6 +4356,14 @@ public final class MainActivity extends FragmentActivity {
             this.checked=checked; this.action=action;
         }
     }
+    /** The "+" button: new note, task list or password manager. */
+    private void createMenu() {
+        sheet(t(R.string.create_title),
+            item("note",t(R.string.ui_new_note),this::createNote),
+            item("box",t(R.string.tasks_title),() -> { skipLock=true; startActivity(new Intent(this,TasksActivity.class)); }),
+            item("lock",t(R.string.vault_title),() -> { skipLock=true; startActivity(new Intent(this,VaultActivity.class)); }));
+    }
+
     private void colorSheet(NotesStore.Note n) {
         Dialog dialog=new Dialog(d.context);
         LinearLayout panel=dialogPanel(t(R.string.ui_note_color));
@@ -4209,6 +4756,7 @@ public final class MainActivity extends FragmentActivity {
     }
 
     @Override public void onBackPressed() {
+        if (appLocked) { moveTaskToBack(true); return; }
         if (biometricPrompt!=null) { cancelBiometric(); return; }
         if (busy) return;
         if (editor != null) { if (!editor.dismissFind()) closeEditor(); return; }

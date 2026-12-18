@@ -20,6 +20,7 @@ final class NotesStore extends SQLiteOpenHelper {
     static final long BACKUP_LIMIT = 8L * 1024 * 1024 * 1024;
     private static final long MANIFEST_LIMIT = 512L * 1024 * 1024;
     static final int ENTRY_LIMIT = 250_000;
+    private static final long EXTRA_LIMIT = 8L * 1024 * 1024, VAULT_FILE_LIMIT = 16L * 1024 * 1024;
     private static final NotesArchive.Progress NO_PROGRESS=(done,total) -> {};
     final File files, protectedFiles;
     private static final String VAULT = "protectedNotePassword", SCRUB = "protectedNoteCleanup";
@@ -46,6 +47,7 @@ final class NotesStore extends SQLiteOpenHelper {
         boolean pinned, favorite, hideHome;
         int color; // 0 = no color
         int customColor; // 0 = none, otherwise an opaque ARGB colour picked by the user
+        boolean important; // important notes get urgent reminders
         JSONArray styles = new JSONArray();
         final LinkedHashSet<String> tags = new LinkedHashSet<>();
         final List<Attachment> attachments = new ArrayList<>();
@@ -83,7 +85,7 @@ final class NotesStore extends SQLiteOpenHelper {
             return visible(codePoint) && Character.getType(codePoint)!=Character.FORMAT;
         }
 
-        boolean hasContent() { return locked() || title.codePoints().anyMatch(Note::visible) || body.codePoints().anyMatch(Note::visible) || !attachments.isEmpty() || !reminder.isEmpty() || pinned || favorite
+        boolean hasContent() { return locked() || title.codePoints().anyMatch(Note::visible) || body.codePoints().anyMatch(Note::visible) || !attachments.isEmpty() || !reminder.isEmpty() || pinned || favorite || important
             || tags.stream().anyMatch(tag -> !tag.equals(inheritedTag)); }
         JSONObject json() {
             if (locked()) return withTrashFolder(object("id",id,"secretRef",secretRef,"sealed",sealed,
@@ -104,6 +106,7 @@ final class NotesStore extends SQLiteOpenHelper {
                 if (hideHome) row.put("hideHome",true);
                 if (color!=0) row.put("color",color);
                 if (customColor!=0) row.put("customColor",customColor);
+                if (important) row.put("important",true);
             } catch (JSONException error) { throw new IllegalStateException(error); }
             if (!reminder.isEmpty()) {
                 try { row.put("reminder",reminder); row.put("repeat",repeat); }
@@ -131,6 +134,7 @@ final class NotesStore extends SQLiteOpenHelper {
             n.hideHome = j.optBoolean("hideHome");
             n.color = Math.max(0,Math.min(8,j.optInt("color")));
             n.customColor = j.has("customColor") ? (0xff000000|j.optInt("customColor")) : 0;
+            n.important = j.optBoolean("important");
             if (j.has("sealed")) {
                 n.secretRef=uuid(j.getString("secretRef"));
                 n.sealed=j.getString("sealed");
@@ -447,7 +451,7 @@ final class NotesStore extends SQLiteOpenHelper {
     private static void copyPublic(Note from,Note to) {
         to.id=from.id; to.folder=from.folder; to.created=from.created; to.modified=from.modified;
         to.reminder=from.reminder; to.repeat=from.repeat;
-        to.state=from.state; to.trashedAt=from.trashedAt; to.trashFolderId=from.trashFolderId; to.previous=from.previous; to.pinned=from.pinned; to.favorite=from.favorite; to.hideHome=from.hideHome; to.color=from.color; to.customColor=from.customColor;
+        to.state=from.state; to.trashedAt=from.trashedAt; to.trashFolderId=from.trashFolderId; to.previous=from.previous; to.pinned=from.pinned; to.favorite=from.favorite; to.hideHome=from.hideHome; to.color=from.color; to.customColor=from.customColor; to.important=from.important;
     }
 
     synchronized Note protectNote(Note source,byte[] key) throws Exception {
@@ -707,6 +711,24 @@ final class NotesStore extends SQLiteOpenHelper {
         return active;
     }
 
+    /** Renames or moves a folder together with all of its subfolders in one transaction. */
+    synchronized void renameFolders(Map<String,String> moves,Collection<String> names,Collection<Note> adjusted) {
+        SQLiteDatabase db=getWritableDatabase();
+        db.beginTransaction();
+        try {
+            JSONObject ids=folderIds();
+            Map<String,String> carried=new LinkedHashMap<>();
+            for (Map.Entry<String,String> move:moves.entrySet())
+                carried.put(move.getValue(),ids.optString(move.getKey(),originalFolderId(move.getKey())));
+            for (String previous:moves.keySet()) ids.remove(previous);
+            for (Map.Entry<String,String> entry:carried.entrySet()) ids.put(entry.getKey(),entry.getValue());
+            optionSave("folderIds",ids.toString());
+            namesSave("folders",names,adjusted);
+            db.setTransactionSuccessful();
+        } catch (JSONException error) { throw new IllegalStateException(error); }
+        finally { db.endTransaction(); if (!db.inTransaction()) NoteWidgets.refresh(application); }
+    }
+
     void namesSave(String key,Collection<String> names,Collection<Note> adjusted,String previous,String next) {
         SQLiteDatabase db=getWritableDatabase();
         db.beginTransaction();
@@ -765,6 +787,13 @@ final class NotesStore extends SQLiteOpenHelper {
         visitNotes(note -> { for (Attachment asset:note.attachments) unused.remove(asset.id); });
         for (String id:unused) new File(files,id).delete();
     }
+    /** Tasks and passwords live outside the database, so changing them marks the library as changed for automatic backups. */
+    static void bumpRevision(Context context) {
+        try (NotesStore store=new NotesStore(context)) {
+            store.getWritableDatabase().execSQL("UPDATE backup_revision SET revision=revision+1 WHERE id=1");
+        } catch (RuntimeException ignored) { android.util.Log.w("Tadwina","Could not mark backup revision"); }
+    }
+
     synchronized void writeBackup(OutputStream target) throws IOException { writeBackup(target,NO_PROGRESS); }
 
     synchronized void writeBackup(OutputStream target,NotesArchive.Progress progress) throws IOException {
@@ -821,6 +850,7 @@ final class NotesStore extends SQLiteOpenHelper {
                 archiveFile(zip,"sealed/",protectedFiles,id,Vault.ENCRYPTED_FILE_LIMIT);
                 progress.update(++done,total);
             }
+            writeExtras(zip,db);
             zip.finish();
             db.setTransactionSuccessful();
         } catch (Exception error) {
@@ -861,13 +891,72 @@ final class NotesStore extends SQLiteOpenHelper {
         finally { db.endTransaction(); if (!db.inTransaction()) NoteWidgets.refresh(application); }
     }
 
+    /** Tasks, the encrypted password vault and folder colours travel with every backup. */
+    private void writeExtras(ZipOutputStream zip,SQLiteDatabase db) throws IOException {
+        File home=application.getFilesDir();
+        File tasks=new File(home,"tasks.json");
+        if (tasks.isFile() && tasks.length()<=EXTRA_LIMIT) archiveFile(zip,"extras/",home,"tasks.json",EXTRA_LIMIT);
+        File vault=new File(home,"vault.enc");
+        if (vault.isFile() && vault.length()<=VAULT_FILE_LIMIT) archiveFile(zip,"extras/",home,"vault.enc",VAULT_FILE_LIMIT);
+        JSONObject options=new JSONObject();
+        try (Cursor rows=db.rawQuery("SELECT name,value FROM options WHERE name LIKE 'folderColor:%'",null)) {
+            while (rows.moveToNext()) options.put(rows.getString(0),rows.getString(1));
+        } catch (JSONException error) { throw new IOException("Could not write backup options",error); }
+        zip.putNextEntry(new ZipEntry("extras/options.json"));
+        zip.write(options.toString().getBytes(StandardCharsets.UTF_8));
+        zip.closeEntry();
+    }
+
+    private static byte[] readAll(InputStream in,long limit) throws IOException {
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        transfer(in,bytes,limit);
+        return bytes.toByteArray();
+    }
+
+    private void restoreExtras(File staging,byte[] key,NotesArchive.Progress progress,boolean emptyLibrary) throws Exception {
+        File home=application.getFilesDir();
+        File tasks=new File(staging,"extra-tasks");
+        if (tasks.isFile()) {
+            TasksStore store=new TasksStore(application);
+            store.load();
+            try (InputStream in=stagedInput(tasks,key,progress,EXTRA_LIMIT)) { store.importFrom(in); }
+            TaskReminders.restore(application);
+        }
+        File vault=new File(staging,"extra-vault");
+        if (vault.isFile()) {
+            File target=new File(home,"vault.enc");
+            // An existing local vault is never overwritten; the backup's copy is only adopted on a device without one.
+            if (!target.exists()) {
+                byte[] data;
+                try (InputStream in=stagedInput(vault,key,progress,VAULT_FILE_LIMIT)) { data=readAll(in,VAULT_FILE_LIMIT); }
+                if (!VaultCrypto.valid(data)) throw new IOException("Invalid password vault in backup");
+                File temporary=new File(home,"vault.enc.tmp");
+                try (FileOutputStream out=new FileOutputStream(temporary)) { out.write(data); out.getFD().sync(); }
+                if (!temporary.renameTo(target)) throw new IOException("Could not restore password vault");
+            }
+        }
+        File options=new File(staging,"extra-options");
+        if (options.isFile()) {
+            JSONObject saved;
+            try (InputStream in=stagedInput(options,key,progress,EXTRA_LIMIT)) {
+                saved=new JSONObject(new String(readAll(in,EXTRA_LIMIT),StandardCharsets.UTF_8));
+            }
+            for (Iterator<String> names=saved.keys();names.hasNext();) {
+                String name=names.next();
+                String value=saved.optString(name);
+                if (name.startsWith("folderColor:") && name.length()<=120 && value.length()<=16 && option(name,"").isEmpty())
+                    optionSave(name,value);
+            }
+        }
+    }
+
     private static void archiveFile(ZipOutputStream zip,String prefix,File directory,String id,long limit) throws IOException {
         zip.putNextEntry(new ZipEntry(prefix+id));
         try (InputStream in=new FileInputStream(new File(directory,id))) { transfer(in,zip,limit); }
         zip.closeEntry();
     }
 
-    private static final String[] PORTABLE_SETTINGS={"theme","gallery","sort","haptic","size","homeFoldersExpanded"};
+    private static final String[] PORTABLE_SETTINGS={"theme","gallery","sort","haptic","size","homeFoldersExpanded","layout","libraryView","folderView","libraryOrder","folderOrder","tagView","tagOrder"};
 
     private void restoreSettings(JSONObject settings,boolean emptyLibrary) throws JSONException {
         if (!emptyLibrary || settings==null) return;
@@ -879,6 +968,9 @@ final class NotesStore extends SQLiteOpenHelper {
                 case "gallery": valid=Arrays.asList("true","false","preview","large").contains(value); break;
                 case "sort": valid=Arrays.asList("modified","created","title").contains(value); break;
                 case "size": valid=Arrays.asList("16","18","21","24").contains(value); break;
+                case "layout": valid=Arrays.asList("modern","classic").contains(value); break;
+                case "libraryView": case "folderView": case "tagView": valid=Arrays.asList("grid","list").contains(value); break;
+                case "libraryOrder": case "folderOrder": case "tagOrder": valid=value.startsWith("[") && value.length()<=8000; break;
                 default: valid=value.equals("true") || value.equals("false");
             }
             if (valid) optionSave(key,value);
@@ -979,6 +1071,7 @@ final class NotesStore extends SQLiteOpenHelper {
             Set<String> imported=new HashSet<>();
             int restored=0;
             SQLiteDatabase db=getWritableDatabase();
+            boolean emptyBefore=android.database.DatabaseUtils.queryNumEntries(db,"notes")==0;
             db.beginTransaction();
             try (ManifestInput manifestInput=new ManifestInput(stagedInput(manifestFile,stageKey,progress,MANIFEST_LIMIT));
                  android.util.JsonReader manifest=new android.util.JsonReader(manifestInput)) {
@@ -1099,6 +1192,8 @@ final class NotesStore extends SQLiteOpenHelper {
             success=true;
             try { cleanFiles(superseded); cleanEncrypted(supersededProtected); }
             catch (RuntimeException ignored) { android.util.Log.w("Graphite","Restore cleanup incomplete"); }
+            try { restoreExtras(staging,stageKey,progress,emptyBefore); }
+            catch (Exception failure) { throw new IOException("Notes were restored, but tasks or passwords could not be",failure); }
             return restored;
         } finally {
             Vault.forget(incomingKey);
@@ -1167,14 +1262,19 @@ final class NotesStore extends SQLiteOpenHelper {
             String name=iterator.next();
             byId.put(local.getString(name),name);
         }
-        for (int i=0;i<incoming.length();i++) {
-            String raw=incoming.getString(i);
+        ArrayList<String> ordered=new ArrayList<>();
+        for (int i=0;i<incoming.length();i++) ordered.add(incoming.getString(i));
+        // Parents first, so a renamed parent carries its subfolders along.
+        ordered.sort((first,second) -> Integer.compare(FolderPaths.depth(first),FolderPaths.depth(second)));
+        for (String raw:ordered) {
             String id=incomingIds!=null && incomingIds.has(raw) ? uuid(incomingIds.getString(raw)) : originalFolderId(raw);
             String name=byId.get(id);
             if (name==null) {
-                name=raw;
+                String parent=FolderPaths.parent(raw);
+                name=!parent.isEmpty() && mapping.containsKey(parent) ? mapping.get(parent)+"/"+FolderPaths.leaf(raw) : raw;
+                String base=name;
                 if (incomingIds!=null) {
-                    for (int suffix=2;local.has(name);suffix++) name=raw+" ("+suffix+")";
+                    for (int suffix=2;local.has(name);suffix++) name=base+" ("+suffix+")";
                 }
                 if (!local.has(name)) local.put(name,id);
                 byId.put(id,name);
@@ -1231,6 +1331,12 @@ final class NotesStore extends SQLiteOpenHelper {
                     path=new File(staging,uuid(name.substring(6))); limit=FILE_LIMIT;
                 } else if (name.startsWith("sealed/")) {
                     path=new File(staging,"sealed-"+uuid(name.substring(7))); limit=Vault.ENCRYPTED_FILE_LIMIT;
+                } else if (name.equals("extras/tasks.json")) {
+                    path=new File(staging,"extra-tasks"); limit=EXTRA_LIMIT;
+                } else if (name.equals("extras/vault.enc")) {
+                    path=new File(staging,"extra-vault"); limit=VAULT_FILE_LIMIT;
+                } else if (name.equals("extras/options.json")) {
+                    path=new File(staging,"extra-options"); limit=EXTRA_LIMIT;
                 } else if (name.startsWith("notes/") && name.endsWith(".md")) {
                     path=null; limit=MANIFEST_LIMIT;
                 } else throw new IOException("Unknown or duplicate backup entry");
@@ -1295,7 +1401,10 @@ final class NotesStore extends SQLiteOpenHelper {
                     path=new File(staging,"sealed-"+uuid(name.substring(7)));
                     limit=Vault.ENCRYPTED_FILE_LIMIT;
                     protectStage=false;
-                } else throw new IOException("Unknown backup entry");
+                } else if (name.equals("extras/tasks.json")) { path=new File(staging,"extra-tasks"); limit=EXTRA_LIMIT; }
+                else if (name.equals("extras/vault.enc")) { path=new File(staging,"extra-vault"); limit=VAULT_FILE_LIMIT; }
+                else if (name.equals("extras/options.json")) { path=new File(staging,"extra-options"); limit=EXTRA_LIMIT; }
+                else throw new IOException("Unknown backup entry");
                 if (!path.createNewFile()) throw new IOException("Duplicate backup entry");
                 try (OutputStream output=protectStage ? BackupCipher.stage(path,key,progress,limit) : new FileOutputStream(path)) {
                     remaining-=transfer(zip,output,Math.min(remaining,limit));

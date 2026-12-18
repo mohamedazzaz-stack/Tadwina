@@ -41,5 +41,11 @@
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <provider android:name=".AttachmentProvider" android:authorities="${applicationId}.files"
             android:exported="false" android:grantUriPermissions="true"/>
+        <activity android:name=".TasksActivity" android:exported="false" android:label="@string/tasks_title"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"/>
+        <activity android:name=".VaultActivity" android:exported="false" android:label="@string/vault_title"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"/>
     </application>
 </manifest>

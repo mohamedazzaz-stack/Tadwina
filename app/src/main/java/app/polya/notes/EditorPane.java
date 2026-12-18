@@ -49,6 +49,7 @@ final class EditorPane extends LinearLayout {
     private GlassBackdrop toolbarBackdrop;
     private final LinearLayout editorControls;
     private Design.Glyph textTool, checkTool, listTool;
+    private int barTeal, barCoral;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Deque<Draft> undo = new ArrayDeque<>(), redo = new ArrayDeque<>();
     private final Map<String, Boolean> typing = new LinkedHashMap<>();
@@ -158,7 +159,12 @@ final class EditorPane extends LinearLayout {
         ribbon.setHorizontalScrollBarEnabled(false);
         ribbon.setFillViewport(true);
         FrameLayout toolbar=new FrameLayout(host);
-        toolbarBackdrop=d.floatingSurface(toolbar,pageViewport,d.paper,23,false);
+        toolbarBackdrop=d.floatingSurface(toolbar,pageViewport,d.paper,28,false);
+        // Cream pill with teal icons and coral accent dots.
+        barTeal=d.dark ? android.graphics.Color.rgb(96,196,184) : android.graphics.Color.rgb(13,73,76);
+        barCoral=android.graphics.Color.rgb(238,111,79);
+        if (toolbar.getChildCount()>0) toolbar.getChildAt(0).setBackground(d.shape(
+            d.dark ? Themes.mix(d.panel,d.accent,.06f) : android.graphics.Color.rgb(246,239,222),28,0));
         scroll.setOnScrollChangeListener((view,x,y,oldX,oldY) -> refreshGlass());
         ribbon.addView(formatting);
         toolbar.addView(ribbon,new FrameLayout.LayoutParams(-1,-1));
@@ -168,12 +174,13 @@ final class EditorPane extends LinearLayout {
         listTool=addTool("list", t(R.string.ui_list_options), this::blocks);
         addTool("clip", t(R.string.ui_add_attachment), host::attachmentActions);
         View separator = new View(host);
-        separator.setBackgroundColor(d.line);
-        LayoutParams sep = new LayoutParams(d.dp(1), d.dp(22)); sep.setMargins(d.dp(4),0,d.dp(4),0);
+        separator.setBackgroundColor(barCoral);
+        separator.setAlpha(.55f);
+        LayoutParams sep = new LayoutParams(d.dp(1.5f), d.dp(26)); sep.setMargins(d.dp(4),0,d.dp(4),0);
         formatting.addView(separator, sep);
         addTool("undo", t(R.string.ui_undo_edit), () -> travel(undo,redo));
         addTool("redo", t(R.string.ui_redo_edit), () -> travel(redo,undo));
-        LayoutParams tools = new LayoutParams(-1,d.dp(52)); tools.setMargins(d.dp(14),d.dp(6),d.dp(14),d.dp(8));
+        LayoutParams tools = new LayoutParams(-1,d.dp(58)); tools.setMargins(d.dp(14),d.dp(6),d.dp(14),d.dp(10));
         tools.gravity=Gravity.CENTER_HORIZONTAL;
         scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
             if (b-t!=ob-ot) keepCaretVisible();
@@ -572,12 +579,22 @@ final class EditorPane extends LinearLayout {
     }
 
     private Design.Glyph addTool(String icon, String label, Runnable click) {
-        Design.Glyph tool = d.button(icon, label, d.text, () -> { host.haptic(this); click.run(); });
+        Design.Glyph tool = d.button(icon, label, barTeal, () -> { host.haptic(this); click.run(); });
         tool.setFocusable(false);
         tool.setBackground(null);
         tool.setStateListAnimator(null);
         tool.drawSelectedState=false;
-        formatting.addView(tool, new LayoutParams(d.dp(48),d.dp(48),1));
+        FrameLayout cell=new FrameLayout(host);
+        cell.addView(tool,new FrameLayout.LayoutParams(-1,-1));
+        // Small coral accent dot: top-right for most tools, bottom-right for list / undo / redo.
+        boolean low=icon.equals("list") || icon.equals("undo") || icon.equals("redo");
+        View dot=new View(host);
+        dot.setBackground(d.shape(barCoral,4,0));
+        dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        FrameLayout.LayoutParams dotParams=new FrameLayout.LayoutParams(d.dp(8),d.dp(8),Gravity.END|(low ? Gravity.BOTTOM : Gravity.TOP));
+        dotParams.setMargins(0,d.dp(low ? 0 : 10),d.dp(8),d.dp(low ? 11 : 0));
+        cell.addView(dot,dotParams);
+        formatting.addView(cell, new LayoutParams(d.dp(48),d.dp(48),1));
         return tool;
     }
 

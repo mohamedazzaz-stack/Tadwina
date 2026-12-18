@@ -14,7 +14,10 @@ import java.util.concurrent.TimeUnit;
 public final class ReminderReceiver extends BroadcastReceiver {
     static final String ACTION="app.polya.notes.REMINDER";
     static final String NOTE="reminder_note";
-    private static final String CHANNEL="note-reminders";
+    private static final String CHANNEL="note-reminders", URGENT="important-reminders";
+    static final String SNOOZE="app.polya.notes.REMINDER_SNOOZE", DONE="app.polya.notes.REMINDER_DONE", NAG="app.polya.notes.REMINDER_NAG";
+    private static final long SNOOZE_MS=TimeUnit.MINUTES.toMillis(10), NAG_MS=TimeUnit.MINUTES.toMillis(15);
+    private static final int MAX_NAGS=4;
     private static final ThreadPoolExecutor DELIVERY=new ThreadPoolExecutor(
         0,1,10,TimeUnit.SECONDS,new LinkedBlockingQueue<>());
     private static final long GRACE=TimeUnit.HOURS.toMillis(1);
@@ -54,8 +57,38 @@ public final class ReminderReceiver extends BroadcastReceiver {
             context.getSystemService(AlarmManager.class).cancel(pending);
             pending.cancel();
         }
-        context.getSystemService(NotificationManager.class).cancel(id,1);
+        acknowledge(context,id);
         delivered(context).edit().remove(id).apply();
+    }
+
+    /** Stops follow-up alerts for an important note once the person has seen it. */
+    static void acknowledge(Context context,String id) {
+        context.getSystemService(NotificationManager.class).cancel(id,1);
+        for (String kind:new String[]{NAG}) {
+            PendingIntent pending=auxiliary(context,kind,id,0,PendingIntent.FLAG_NO_CREATE);
+            if (pending!=null) { context.getSystemService(AlarmManager.class).cancel(pending); pending.cancel(); }
+        }
+    }
+
+    private static PendingIntent auxiliary(Context context,String action,String id,int count,int flags) {
+        Intent intent=new Intent(context,ReminderReceiver.class).setAction(action)
+            .setData(Uri.fromParts("tadwina-"+action.substring(action.lastIndexOf('_')+1).toLowerCase(),id,null))
+            .putExtra("count",count);
+        return PendingIntent.getBroadcast(context,0,intent,flags|PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    static void alarm(Context context,PendingIntent pending,long when) {
+        AlarmManager alarms=context.getSystemService(AlarmManager.class);
+        if (exactAvailable(context)) {
+            try { alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,when,pending); return; }
+            catch (SecurityException denied) { /* fall back to an inexact alarm */ }
+        }
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,when,pending);
+    }
+
+    private static void scheduleNag(Context context,String id,int count,long delay) {
+        PendingIntent pending=auxiliary(context,NAG,id,count,PendingIntent.FLAG_UPDATE_CURRENT);
+        alarm(context,pending,System.currentTimeMillis()+delay);
     }
 
     private static SharedPreferences delivered(Context context) {
@@ -119,30 +152,64 @@ public final class ReminderReceiver extends BroadcastReceiver {
             ==android.content.pm.PackageManager.PERMISSION_GRANTED);
     }
 
-    private static void notify(Context context,String id) {
+    private static void notify(Context context,String id,boolean important,int count) {
         if (!permitted(context)) return;
         Context localized=AppLanguage.localize(context);
         NotificationManager manager=context.getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL,localized.getString(R.string.ui_reminder_generic),
             NotificationManager.IMPORTANCE_DEFAULT));
+        if (important) {
+            NotificationChannel urgent=new NotificationChannel(URGENT,localized.getString(R.string.important_channel),
+                NotificationManager.IMPORTANCE_HIGH);
+            urgent.enableVibration(true);
+            urgent.setVibrationPattern(new long[]{0,350,200,350});
+            manager.createNotificationChannel(urgent);
+        }
         Intent open=new Intent(context,MainActivity.class).setAction(ACTION)
             .setData(Uri.fromParts("graphite-reminder",id,null)).putExtra(NOTE,id)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent tap=PendingIntent.getActivity(context,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification notification=new Notification.Builder(context,CHANNEL).setSmallIcon(R.drawable.notification_bell)
-            .setContentTitle(localized.getString(R.string.launcher_name))
+        Notification.Builder builder=new Notification.Builder(context,important ? URGENT : CHANNEL).setSmallIcon(R.drawable.notification_bell)
+            .setContentTitle(localized.getString(important ? R.string.important_title : R.string.launcher_name))
             .setContentText(localized.getString(R.string.ui_reminder_generic))
-            .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(tap).setAutoCancel(true).build();
-        manager.notify(id,1,notification);
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(tap).setAutoCancel(true);
+        if (important) {
+            builder.setCategory(Notification.CATEGORY_REMINDER).setOnlyAlertOnce(false);
+            builder.addAction(new Notification.Action.Builder(null,localized.getString(R.string.important_snooze),
+                auxiliary(context,SNOOZE,id,0,PendingIntent.FLAG_UPDATE_CURRENT)).build());
+            builder.addAction(new Notification.Action.Builder(null,localized.getString(R.string.important_done),
+                auxiliary(context,DONE,id,0,PendingIntent.FLAG_UPDATE_CURRENT)).build());
+        }
+        manager.notify(id,1,builder.build());
+        // Important notes keep reminding every 15 minutes (up to four times) until they are opened or marked done.
+        if (important && count<MAX_NAGS) scheduleNag(context,id,count+1,NAG_MS);
     }
 
     private static void finishOccurrence(Context context,NotesStore.Note note,long due,long now) {
         String occurrence=occurrence(note,due);
         if (permitted(context) && !occurrence.equals(delivered(context).getString(note.id,""))) {
-            notify(context,note.id);
+            notify(context,note.id,note.important,0);
             delivered(context).edit().putString(note.id,occurrence).apply();
         }
         queue(context,note,next(note.reminder,note.repeat,now));
+    }
+
+    private static void auxiliaryReceived(Context app,Intent intent) throws Exception {
+        Uri uri=intent.getData();
+        if (uri==null) return;
+        String id=NotesStore.uuid(uri.getSchemeSpecificPart());
+        String action=intent.getAction();
+        if (DONE.equals(action)) { acknowledge(app,id); return; }
+        if (SNOOZE.equals(action)) {
+            app.getSystemService(NotificationManager.class).cancel(id,1);
+            scheduleNag(app,id,1,SNOOZE_MS);
+            return;
+        }
+        try (NotesStore store=new NotesStore(app)) {
+            NotesStore.Note note=store.byId(id);
+            if (note==null || note.state==NotesStore.TRASH || !note.important) { acknowledge(app,id); return; }
+            notify(app,id,true,intent.getIntExtra("count",1));
+        }
     }
 
     @Override public void onReceive(Context context,Intent intent) {
@@ -150,8 +217,28 @@ public final class ReminderReceiver extends BroadcastReceiver {
         PendingResult result=goAsync();
         DELIVERY.execute(() -> {
             try {
-                if (!ACTION.equals(intent.getAction())) {
+                String received=intent.getAction();
+                if (TaskReminders.ACTION.equals(received) || TaskReminders.DONE.equals(received)) {
+                    Uri task=intent.getData();
+                    if (task!=null) {
+                        if (TaskReminders.ACTION.equals(received)) TaskReminders.fire(app,task.getSchemeSpecificPart());
+                        else TaskReminders.complete(app,task.getSchemeSpecificPart());
+                    }
+                    return;
+                }
+                if (NoteNotifications.ACTION.equals(received)) {
+                    Uri target=intent.getData();
+                    if (target!=null) NoteNotifications.unpin(app,NotesStore.uuid(target.getSchemeSpecificPart()));
+                    return;
+                }
+                if (SNOOZE.equals(received) || NAG.equals(received) || DONE.equals(received)) {
+                    auxiliaryReceived(app,intent);
+                    return;
+                }
+                if (!ACTION.equals(received)) {
                     reconcile(app);
+                    NoteNotifications.restore(app);
+                    TaskReminders.restore(app);
                     return;
                 }
                 try (NotesStore store=new NotesStore(app)) {
