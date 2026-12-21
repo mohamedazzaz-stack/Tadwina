@@ -1,5 +1,7 @@
 package app.polya.notes;
 
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.text.*;
 import android.text.style.*;
@@ -61,6 +63,22 @@ final class RichText {
         @Override public void updateDrawState(TextPaint p) { mark.updateDrawState(p); }
         @Override public void updateMeasureState(TextPaint p) { mark.updateDrawState(p); }
         Run copy() { return new Run(mark.copy()); }
+    }
+
+    /** A rule drawn from the left edge to the right edge of the note, whatever the text width. */
+    static final class Divider extends ReplacementSpan {
+        private final int color, thickness;
+        private final android.graphics.Rect bounds=new android.graphics.Rect();
+        Divider(int color,int thickness) { this.color=color; this.thickness=Math.max(1,thickness); }
+        @Override public int getSize(Paint paint,CharSequence text,int start,int end,Paint.FontMetricsInt fm) { return 1; }
+        @Override public void draw(Canvas canvas,CharSequence text,int start,int end,float x,int top,int y,int bottom,Paint paint) {
+            canvas.getClipBounds(bounds);
+            Paint line=new Paint(Paint.ANTI_ALIAS_FLAG);
+            line.setColor(color);
+            line.setStrokeWidth(thickness*1.5f);
+            float middle=(top+bottom)/2f;
+            canvas.drawLine(bounds.left,middle,bounds.right,middle,line);
+        }
     }
 
     static final class LineInk extends CharacterStyle implements UpdateAppearance {
@@ -178,6 +196,7 @@ final class RichText {
         end=Math.min(end,text.length());
         for (CheckBox box:text.getSpans(start,end,CheckBox.class)) text.removeSpan(box);
         for (LineInk ink : text.getSpans(start,end,LineInk.class)) text.removeSpan(ink);
+        for (Divider rule : text.getSpans(start,end,Divider.class)) text.removeSpan(rule);
         String value = text.subSequence(start,end).toString();
         for (int a = 0; a < value.length();) {
             int b = value.indexOf('\n', a);
@@ -193,9 +212,10 @@ final class RichText {
             }
             else if (value.startsWith(BULLET, a) || value.startsWith(QUOTE, a))
                 text.setSpan(new LineInk(d.accent, false), start+a, start+a+1, 33);
-            else if (value.startsWith(RULE, a)) text.setSpan(new LineInk(d.muted, false), start+a, start+b, 33);
+            else if (value.startsWith(RULE, a)) text.setSpan(new Divider(Themes.mix(d.paper,d.text,.35f),d.dp(1)), start+a, start+b, 33);
             a = b + 1;
         }
+        NoteTable.decorate(text,d,start,end);
     }
 
     static String text(NotesStore.Note n) {

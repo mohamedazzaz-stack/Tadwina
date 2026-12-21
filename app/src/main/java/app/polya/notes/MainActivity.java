@@ -62,13 +62,14 @@ public final class MainActivity extends FragmentActivity {
     private boolean selecting, enteringSelection;
     private GlassBackdrop dockBackdrop, createBackdrop;
     private int previousTab=-1;
+    private String returnTab="notes", returnSection="", returnFilter="";
     private boolean keyboardVisible;
     private final Set<String> animatedNotes=new LinkedHashSet<>();
     private LinearLayout resultArea;
     private String tab = "notes", section = "", filter = "", query = "", screen = "";
     private String theme, sort;
     private boolean motion;
-    private boolean showAll, gallery, vibrate, systemDark, busy;
+    private boolean showAll, gallery, vibrate, systemDark, busy, adaptiveGrid;
     private boolean previewGallery, largeGallery;
     private int statusTint;
     private boolean homeFoldersExpanded, folderFromHome, animateFolders;
@@ -225,6 +226,7 @@ public final class MainActivity extends FragmentActivity {
             }
             theme = store.option("theme","system");
             showAll="true".equals(store.option("showAll","false"));
+            adaptiveGrid="true".equals(store.option("adaptiveGrid","false"));
         motion=Boolean.parseBoolean(store.option("interfaceMotion","true"));
         String viewMode=store.option("gallery","false");
         gallery=!"false".equals(viewMode);
@@ -555,11 +557,16 @@ public final class MainActivity extends FragmentActivity {
     void showKeyboard(View v) { ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(v,InputMethodManager.SHOW_IMPLICIT); }
     void hideKeyboard() {
         if (host==null) return;
+        // Drop focus first so the keyboard cannot stay attached to a field that is about to disappear.
+        View focused=getCurrentFocus();
+        if (focused!=null) focused.clearFocus();
+        if (search!=null) search.clearFocus();
+        InputMethodManager manager=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+        manager.hideSoftInputFromWindow(host.getWindowToken(),0);
         if (Build.VERSION.SDK_INT>=30) {
             WindowInsetsController controller=host.getWindowInsetsController();
-            if (controller!=null) { controller.hide(WindowInsets.Type.ime()); return; }
+            if (controller!=null) controller.hide(WindowInsets.Type.ime());
         }
-        ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(host.getWindowToken(),0);
     }
     void haptic(View v) {
         if (!vibrate) return;
@@ -683,7 +690,19 @@ public final class MainActivity extends FragmentActivity {
     }
     private int brandCoral() { return Themes.mix(Color.rgb(238,111,79),d.accent,d.dark?.22f:.08f); }
     private int brandMint() { return Themes.mix(Color.rgb(132,205,184),d.accent,d.dark?.25f:.08f); }
-    private void buildBrandHeader(LinearLayout target,String title,boolean home) {
+    private void buildBrandHeader(LinearLayout target,String title,boolean home) { buildBrandHeader(target,title,home,null); }
+
+    /** Back button of the Search screen: returns to the screen the search was opened from. */
+    private void leaveSearch() {
+        hideKeyboard();
+        if (returnTab.equals("search")) returnTab="notes";
+        if (returnSection.isEmpty()) { navigate(returnTab); return; }
+        tab=returnTab; section=returnSection; filter=returnFilter; screen="";
+        selecting=false; selected.clear();
+        showHome(false);
+    }
+
+    private void buildBrandHeader(LinearLayout target,String title,boolean home,Runnable back) {
         statusTint=brandTeal(); updateSystemBars(); host.invalidate();
         FrameLayout banner=new FrameLayout(this);
         banner.setBackground(new android.graphics.drawable.GradientDrawable(
@@ -691,22 +710,26 @@ public final class MainActivity extends FragmentActivity {
             new int[]{brandTeal(),brandTeal()}));
         banner.setClipChildren(true);
         LinearLayout content=d.column();
-        content.setPaddingRelative(dp(18),dp(6),dp(10),dp(6));
+        content.setPaddingRelative(dp(back!=null ? 8 : 18),dp(6),dp(10),dp(6));
         banner.setMinimumHeight(dp(64));
         LinearLayout top=d.row();
-        BrandMark mark=new BrandMark();
-        top.addView(mark,lp(dp(36),dp(36)));
-        TextView heading=d.heading(title,22,Color.WHITE);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        if (back!=null) top.addView(d.button("back",t(R.string.ui_back),Color.WHITE,back),lp(dp(42),dp(46)));
+        else top.addView(new BrandMark(),lp(dp(36),dp(36)));
+        TextView heading=d.heading(title,back!=null ? 21 : 22,Color.WHITE);
         heading.setTypeface(Design.DISPLAY,android.graphics.Typeface.BOLD);
-        heading.setPaddingRelative(dp(10),0,0,0);
+        heading.setPaddingRelative(dp(back!=null ? 6 : 10),0,0,0);
         heading.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         heading.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        heading.setMaxLines(1);
+        heading.setEllipsize(TextUtils.TruncateAt.END);
         top.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        if (home) {
+        if (home || back!=null) {
             top.addView(d.button("settings",t(R.string.ui_settings),Color.WHITE,() -> openScreen("settings")),lp(dp(42),dp(46)));
-            if (modern()) top.addView(d.button("search",t(R.string.ui_search),Color.WHITE,() -> navigate("search")),lp(dp(42),dp(46)));
-            else top.addView(d.button(gallery?"grid":"list",t(R.string.ui_note_view),Color.WHITE,this::chooseViewMode),lp(dp(42),dp(46)));
-            top.addView(d.button("more",t(R.string.ui_sort_and_select),Color.WHITE,this::listActions),lp(dp(42),dp(46)));
+            boolean onSearch=tab.equals("search");
+            if (modern() && !onSearch) top.addView(d.button("search",t(R.string.ui_search),Color.WHITE,() -> navigate("search")),lp(dp(42),dp(46)));
+            else if (!modern() && back==null) top.addView(d.button(gallery?"grid":"list",t(R.string.ui_note_view),Color.WHITE,this::chooseViewMode),lp(dp(42),dp(46)));
+            if (!onSearch) top.addView(d.button("more",t(R.string.ui_sort_and_select),Color.WHITE,this::listActions),lp(dp(42),dp(46)));
         } else {
             top.addView(d.button("settings",t(R.string.ui_settings),Color.WHITE,() -> openScreen("settings")),lp(dp(44),dp(46)));
             if (modern() && !tab.equals("search")) top.addView(d.button("search",t(R.string.ui_search),Color.WHITE,() -> navigate("search")),lp(dp(42),dp(46)));
@@ -742,57 +765,67 @@ public final class MainActivity extends FragmentActivity {
         int tint=mint?Color.rgb(139,207,188):Color.rgb(239,125,94);
         return Themes.mix(base,tint,d.dark?.19f:.19f);
     }
+    /** The folder strip of the main screen; inside a folder it lists that folder's subfolders in the same style. */
+    private void addFolderStrip(LinearLayout body,String parent) {
+        boolean nested=!parent.isEmpty();
+        LinearLayout sectionHead=d.row(); sectionHead.setPadding(dp(2),0,dp(2),dp(4)); sectionHead.setGravity(Gravity.CENTER_VERTICAL);
+        Design.Glyph chevron=d.button("down",t(homeFoldersExpanded ? R.string.ui_collapse_folders : R.string.ui_expand_folders),d.text,() -> {
+            boolean next=!homeFoldersExpanded;
+            try { store.optionSave("homeFoldersExpanded",Boolean.toString(next)); }
+            catch (RuntimeException error) { failure(t(R.string.ui_couldn_t_save_the_setting),error); return; }
+            homeFoldersExpanded=next; showHome(false);
+        });
+        chevron.scale=17; chevron.setRotation(homeFoldersExpanded ? 0 : -90);
+        sectionHead.addView(chevron,lp(dp(36),dp(44)));
+        sectionHead.addView(new Design.Glyph(this,"folder",d.text),lp(dp(27),dp(27)));
+        TextView label=d.label(t(nested ? R.string.ui_subfolders : R.string.ui_folders),18,d.text,Design.DISPLAY); label.setTypeface(Design.DISPLAY,android.graphics.Typeface.BOLD);
+        LinearLayout.LayoutParams flp=new LinearLayout.LayoutParams(-2,-2); flp.setMarginStart(dp(7)); sectionHead.addView(label,flp);
+        if (!nested || FolderPaths.depth(parent)<FolderPaths.MAX_DEPTH) {
+            // Only the plus icon: no background, border or container.
+            Design.Glyph newFolder=d.button("plus",t(nested ? R.string.ui_new_subfolder : R.string.ui_new_folder),brandCoral(),
+                () -> nameEdit("folders",null,null,nested ? parent+"/" : null));
+            newFolder.scale=20;
+            LinearLayout.LayoutParams nfp=lp(dp(34),dp(34)); nfp.setMarginStart(dp(4)); sectionHead.addView(newFolder,nfp);
+        }
+        sectionHead.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        TextView see=d.label(t(R.string.ui_see_all)+"  ›",14,brandCoral(),Design.MEDIUM); see.setPadding(dp(10),dp(12),0,dp(12)); see.setOnClickListener(v->navigate("organize")); sectionHead.addView(see,lp(-2,-2));
+        body.addView(sectionHead,lp(-1,-2));
+        if (homeFoldersExpanded) {
+            LinearLayout row=null; int index=0;
+            for(String folder:FolderPaths.children(folders,parent)){
+                if(index%4==0) { row=d.row(); row.setGravity(Gravity.TOP); row.setWeightSum(4); body.addView(row,lp(-1,-2)); }
+                int color=folderColor(folder,index++);
+                int total=subtreeCount(folder);
+                LinearLayout item=d.column(); item.setGravity(Gravity.CENTER_HORIZONTAL); item.setPadding(dp(3),dp(8),dp(3),dp(8));
+                Design.Glyph icon=new Design.Glyph(this,"folder",color); icon.scale=28;
+                icon.setBackground(d.shape(Themes.mix(d.background,color,.22f),16,0));
+                item.addView(icon,lp(dp(58),dp(58)));
+                TextView name=d.label(FolderPaths.leaf(folder),13,d.text,Design.MEDIUM); name.setGravity(Gravity.CENTER); name.setMaxLines(1); name.setEllipsize(TextUtils.TruncateAt.END); name.setPadding(0,dp(6),0,0);
+                item.addView(name,lp(-1,-2));
+                TextView amount=d.label(Integer.toString(total),12,d.muted,Design.SANS); amount.setGravity(Gravity.CENTER);
+                item.addView(amount,lp(-1,-2));
+                item.setContentDescription(folder+" · "+noteCount(total)); item.setFocusable(true); d.press(item,.95f);
+                item.setOnClickListener(v->navigateFilter("folder",folder,true)); onLongPress(item,v->{collectionActions("folders",folder);return true;});
+                row.addView(item,new LinearLayout.LayoutParams(0,-2,1));
+            }
+        }
+        gap(body,dp(10));
+    }
+
     private void buildTadwinaHome(boolean animate) {
+        boolean sectionPage=!section.isEmpty();
         LinearLayout page=d.column(); page.setBackgroundColor(d.background);
         root.addView(page,lp(-1,-1));
-        buildBrandHeader(page,"Tadwina",true);
+        if (sectionPage) buildBrandHeader(page,sectionTitle(),true,this::leaveSection);
+        else buildBrandHeader(page,"Tadwina",true);
         ScrollView scroll=new ScrollView(this); scroll.setFillViewport(false); scroll.setVerticalScrollBarEnabled(false);
         LinearLayout body=d.column(); body.setPadding(noteMargin(),dp(14),noteMargin(),dockHeight()+dp(90));
         scroll.addView(body,new ScrollView.LayoutParams(-1,-2));
         page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        {
-            LinearLayout sectionHead=d.row(); sectionHead.setPadding(dp(2),0,dp(2),dp(4)); sectionHead.setGravity(Gravity.CENTER_VERTICAL);
-            Design.Glyph chevron=d.button("down",t(homeFoldersExpanded ? R.string.ui_collapse_folders : R.string.ui_expand_folders),d.text,() -> {
-                boolean next=!homeFoldersExpanded;
-                try { store.optionSave("homeFoldersExpanded",Boolean.toString(next)); }
-                catch (RuntimeException error) { failure(t(R.string.ui_couldn_t_save_the_setting),error); return; }
-                homeFoldersExpanded=next; showHome(false);
-            });
-            chevron.scale=17; chevron.setRotation(homeFoldersExpanded ? 0 : -90);
-            sectionHead.addView(chevron,lp(dp(36),dp(44)));
-            sectionHead.addView(new Design.Glyph(this,"folder",d.text),lp(dp(27),dp(27)));
-            TextView label=d.label(t(R.string.ui_folders),18,d.text,Design.DISPLAY); label.setTypeface(Design.DISPLAY,android.graphics.Typeface.BOLD);
-            LinearLayout.LayoutParams flp=new LinearLayout.LayoutParams(-2,-2); flp.setMarginStart(dp(7)); sectionHead.addView(label,flp);
-            Design.Glyph newFolder=d.button("plus",t(R.string.ui_new_folder),brandCoral(),() -> nameEdit("folders",null,null));
-            newFolder.scale=16; newFolder.setBackground(d.shape(Themes.mix(d.background,brandCoral(),.15f),14,0));
-            LinearLayout.LayoutParams nfp=lp(dp(28),dp(28)); nfp.setMarginStart(dp(9)); sectionHead.addView(newFolder,nfp);
-            sectionHead.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
-            TextView see=d.label(t(R.string.ui_see_all)+"  ›",14,brandCoral(),Design.MEDIUM); see.setPadding(dp(10),dp(12),0,dp(12)); see.setOnClickListener(v->navigate("organize")); sectionHead.addView(see,lp(-2,-2));
-            body.addView(sectionHead,lp(-1,-2));
-            if (homeFoldersExpanded) {
-                LinearLayout row=null; int index=0;
-                for(String folder:FolderPaths.children(folders,"")){
-                    if(index%4==0) { row=d.row(); row.setGravity(Gravity.TOP); row.setWeightSum(4); body.addView(row,lp(-1,-2)); }
-                    int color=folderColor(folder,index++);
-                    int total=subtreeCount(folder);
-                    LinearLayout item=d.column(); item.setGravity(Gravity.CENTER_HORIZONTAL); item.setPadding(dp(3),dp(8),dp(3),dp(8));
-                    Design.Glyph icon=new Design.Glyph(this,"folder",color); icon.scale=28;
-                    icon.setBackground(d.shape(Themes.mix(d.background,color,.22f),16,0));
-                    item.addView(icon,lp(dp(58),dp(58)));
-                    TextView name=d.label(FolderPaths.leaf(folder),13,d.text,Design.MEDIUM); name.setGravity(Gravity.CENTER); name.setMaxLines(1); name.setEllipsize(TextUtils.TruncateAt.END); name.setPadding(0,dp(6),0,0);
-                    item.addView(name,lp(-1,-2));
-                    TextView amount=d.label(Integer.toString(total),12,d.muted,Design.SANS); amount.setGravity(Gravity.CENTER);
-                    item.addView(amount,lp(-1,-2));
-                    item.setContentDescription(folder+" · "+noteCount(total)); item.setFocusable(true); d.press(item,.95f);
-                    item.setOnClickListener(v->navigateFilter("folder",folder,true)); onLongPress(item,v->{collectionActions("folders",folder);return true;});
-                    row.addView(item,new LinearLayout.LayoutParams(0,-2,1));
-                }
-            }
-            gap(body,dp(10));
-        }
+        if (!sectionPage || section.equals("folder")) addFolderStrip(body,sectionPage ? filter : "");
         LinearLayout today=d.row(); today.setPadding(dp(2),dp(4),dp(2),dp(9));
-        Design.Glyph sun=new Design.Glyph(this,"sun",d.text); sun.scale=22; today.addView(sun,lp(dp(29),dp(29)));
-        TextView todayTitle=d.label(t(R.string.ui_today),19,d.text,Design.DISPLAY); todayTitle.setTypeface(Design.DISPLAY,android.graphics.Typeface.BOLD);
+        Design.Glyph sun=new Design.Glyph(this,sectionPage ? "note" : "sun",d.text); sun.scale=22; today.addView(sun,lp(dp(29),dp(29)));
+        TextView todayTitle=d.label(sectionPage ? noteCount(filtered().size()) : t(R.string.ui_today),19,d.text,Design.DISPLAY); todayTitle.setTypeface(Design.DISPLAY,android.graphics.Typeface.BOLD);
         LinearLayout.LayoutParams tlp=new LinearLayout.LayoutParams(0,-2,1); tlp.setMarginStart(dp(7)); today.addView(todayTitle,tlp);
         String[] modes={"true","large","false"}, icons={"grid","image","list"};
         int[] labels={R.string.ui_grid,R.string.ui_gallery,R.string.ui_list};
@@ -810,7 +843,26 @@ public final class MainActivity extends FragmentActivity {
             TextView empty=d.label(t(R.string.ui_no_notes_yet),16,d.muted,Design.MEDIUM); empty.setGravity(Gravity.CENTER); empty.setPadding(0,dp(65),0,dp(65)); body.addView(empty,lp(-1,-2));
         } else {
             int columns=gallery && !largeGallery ? 2 : 1;
-            for(int i=0;i<items.size();i+=columns){
+            if (columns==2 && adaptiveGrid) {
+                // Adaptive grid: two columns, every note as tall as its content, each note placed in the shorter column.
+                LinearLayout masonry=d.row(); masonry.setGravity(Gravity.TOP); masonry.setClipChildren(false);
+                LinearLayout[] stacks={d.column(),d.column()};
+                int[] heights={0,0};
+                for (int i=0;i<items.size();i++) {
+                    int target=heights[0]<=heights[1] ? 0 : 1;
+                    LinearLayout.LayoutParams tp=lp(-1,-2); tp.setMargins(0,dp(3),0,dp(7));
+                    stacks[target].addView(homeNoteTile(items.get(i),i),tp);
+                    heights[target]+=tileWeight(items.get(i));
+                }
+                for (int c=0;c<2;c++) {
+                    LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,-2,1);
+                    cp.setMargins(dp(3),0,dp(3),0);
+                    masonry.addView(stacks[c],cp);
+                }
+                body.addView(masonry,lp(-1,-2));
+                columns=0;
+            }
+            for(int i=0;columns>0 && i<items.size();i+=columns){
                 LinearLayout row=d.row(); row.setGravity(Gravity.TOP); row.setClipChildren(false);
                 for(int j=i;j<Math.min(i+columns,items.size());j++){
                     LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(0,-2,1); tp.setMargins(dp(3),dp(3),dp(3),dp(7)); row.addView(homeNoteTile(items.get(j),j),tp);
@@ -822,11 +874,36 @@ public final class MainActivity extends FragmentActivity {
         navigation(page);
         if(animate) d.enter(page,dp(4));
     }
+    /** First image of a note that can be shown in the list (never for protected or locked notes). */
+    private NotesStore.Attachment previewImage(NotesStore.Note n) {
+        if (n.protectedNote() || n.locked()) return null;
+        for (NotesStore.Attachment a:n.attachments) if (a.mime.startsWith("image/")) return a;
+        return null;
+    }
+
+    /** Rough height of a tile, used to balance the two columns of the adaptive grid. */
+    private int tileWeight(NotesStore.Note n) {
+        String text=snippet(n);
+        int newlines=0;
+        for (int i=0;i<text.length();i++) if (text.charAt(i)=='\n') newlines++;
+        int lines=Math.min(10,Math.max(1,text.length()/22+1+newlines));
+        return 74+lines*17+(previewImage(n)!=null ? 110 : 0);
+    }
+
     private View homeNoteTile(NotesStore.Note n,int index) {
         int fill=d.cardFill(n), ink=d.inkOn(fill), dim=d.mutedOn(fill);
         LinearLayout card=d.column(); card.setPadding(dp(15),dp(14),dp(14),dp(13));
-        boolean list=!gallery, large=gallery && largeGallery;
-        card.setBackground(d.cardBox(fill,17,d.cardBorder())); if(!list) card.setMinimumHeight(dp(190));
+        boolean list=!gallery, large=gallery && largeGallery, adaptive=adaptiveGrid && gallery && !largeGallery;
+        card.setBackground(d.cardBox(fill,17,d.cardBorder())); if(!list && !adaptive) card.setMinimumHeight(dp(190));
+        NotesStore.Attachment preview=previewImage(n);
+        if (preview!=null) {
+            // Image preview at the top of the note item.
+            ImageView image=new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setBackground(d.shape(d.inset,12,0)); image.setClipToOutline(true);
+            image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams pp=lp(-1,dp(large ? 180 : list ? 140 : 108)); pp.bottomMargin=dp(10); card.addView(image,pp);
+            loadImage(preview,image,720);
+        }
         LinearLayout top=d.row(); top.setGravity(Gravity.TOP);
         TextView title=d.label(n.label().isEmpty()?t(R.string.ui_no_text):n.label(),16,ink,Design.DISPLAY); title.setTypeface(Design.DISPLAY,android.graphics.Typeface.BOLD); title.setMaxLines(2); title.setEllipsize(TextUtils.TruncateAt.END);
         top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
@@ -834,14 +911,9 @@ public final class MainActivity extends FragmentActivity {
         if(n.pinned) { Design.Glyph pin=new Design.Glyph(this,"pin",ink); pin.scale=16; pin.setContentDescription(t(R.string.ui_pinned)); top.addView(pin,lp(dp(24),dp(25))); }
         Design.Glyph more=d.button("more",t(R.string.ui_note_actions),dim,()->noteActions(n)); more.scale=16; top.addView(more,lp(dp(25),dp(25)));
         card.addView(top,lp(-1,-2));
-        if(large) for(NotesStore.Attachment a:n.attachments) if(a.mime.startsWith("image/")) {
-            ImageView image=new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            image.setBackground(d.shape(d.inset,12,0)); image.setClipToOutline(true);
-            LinearLayout.LayoutParams pp=lp(-1,dp(180)); pp.topMargin=dp(10); card.addView(image,pp);
-            loadImage(a,image,720); break;
-        }
-        TextView excerpt=d.label(snippet(n),14,ink,Design.SANS); excerpt.setLineSpacing(dp(3),1.06f); excerpt.setMaxLines(list ? 2 : large ? 8 : 4); excerpt.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams ep=lp(-1,list ? -2 : 0); if(!list) ep.weight=1; ep.topMargin=dp(list ? 4 : 10); card.addView(excerpt,ep);
+        TextView excerpt=d.label(snippet(n),14,ink,Design.SANS); excerpt.setLineSpacing(dp(3),1.06f); excerpt.setMaxLines(list ? 2 : large ? 8 : adaptive ? 10 : 4); excerpt.setEllipsize(TextUtils.TruncateAt.END);
+        boolean flexible=!list && !adaptive;
+        LinearLayout.LayoutParams ep=lp(-1,flexible ? 0 : -2); if(flexible) ep.weight=1; ep.topMargin=dp(list ? 4 : 10); card.addView(excerpt,ep);
         TextView date=d.label("◷  "+shortDate(n.modified),11.5f,dim,Design.SANS); date.setPadding(0,dp(9),0,0); card.addView(date,lp(-1,-2));
         card.setOnClickListener(v->{saveListPosition();open(n,false,"");}); onLongPress(card,v->{noteActions(n);return true;}); return card;
     }
@@ -858,9 +930,10 @@ public final class MainActivity extends FragmentActivity {
             case "license": licensePage(animate,false); return;
             case "components": licensePage(animate,true); return;
             case "backup": backupPage(animate); return;
+            case "themes": themePage(animate); return;
         }
         root.setFocusableInTouchMode(true); root.requestFocus();
-        if (tab.equals("notes") && section.isEmpty() && !selecting) {
+        if (tab.equals("notes") && !selecting && !section.equals("trash")) {
             buildTadwinaHome(animate);
             return;
         }
@@ -868,7 +941,7 @@ public final class MainActivity extends FragmentActivity {
         root.addView(column,new LinearLayout.LayoutParams(-1,0,1));
         String name = tab.equals("search") ? t(R.string.ui_search) : tab.equals("organize") ? t(R.string.ui_collections) : section.isEmpty() ? getString(R.string.app_name_in_app) : sectionTitle();
         boolean brandedTab=(tab.equals("search") || tab.equals("organize")) && section.isEmpty();
-        if (brandedTab) buildBrandHeader(column,name,false);
+        if (brandedTab) buildBrandHeader(column,name,false,tab.equals("search") ? this::leaveSearch : null);
         int margin=(tab.equals("notes") && !selecting) ? noteMargin()+dp(3) : contentMargin();
         boolean home=tab.equals("notes") && section.isEmpty() && !selecting;
         if (!brandedTab) {
@@ -942,11 +1015,6 @@ public final class MainActivity extends FragmentActivity {
                     LinearLayout tools=d.row();
                     tools.setBackground(d.shape(d.panel,24,0));
                     tools.setElevation(dp(2));
-                    tools.addView(d.button(gallery ? "grid" : "list",t(R.string.ui_note_view),
-                        d.text,this::chooseViewMode),lp(dp(48),dp(48)));
-                    View divider=new View(this);
-                    divider.setBackgroundColor(d.line);
-                    tools.addView(divider,lp(1,dp(18)));
                     tools.addView(d.button("more",t(R.string.ui_sort_and_select),d.text,this::listActions),lp(dp(48),dp(48)));
                     controls.addView(tools,lp(-2,-2));
                 }
@@ -980,6 +1048,7 @@ public final class MainActivity extends FragmentActivity {
         }
         hideKeyboard();
         previousTab=from;
+        if (where.equals("search") && !tab.equals("search")) { returnTab=tab; returnSection=section; returnFilter=filter; }
         tab=where; section=""; filter=""; screen=""; folderFromHome=false; selecting=false; selected.clear();
         listPosition=tabPositions[to];
         listOffset=tabOffsets[to];
@@ -1049,8 +1118,8 @@ public final class MainActivity extends FragmentActivity {
         label.setAccessibilityHeading(true);
         header.addView(label,new LinearLayout.LayoutParams(-2,-2));
         Design.Glyph newFolder=d.button("plus",t(R.string.ui_new_folder),brandCoral(),() -> nameEdit("folders",null,null));
-        newFolder.scale=16; newFolder.setBackground(d.shape(Themes.mix(d.background,brandCoral(),.15f),14,0));
-        LinearLayout.LayoutParams nfp=lp(dp(28),dp(28)); nfp.setMarginStart(dp(9));
+        newFolder.scale=20;
+        LinearLayout.LayoutParams nfp=lp(dp(34),dp(34)); nfp.setMarginStart(dp(4));
         header.addView(newFolder,nfp);
         header.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         Design.Glyph chevron=new Design.Glyph(this,"down",d.muted);
@@ -1633,8 +1702,8 @@ public final class MainActivity extends FragmentActivity {
                 line.addView(label,new LinearLayout.LayoutParams(-2,-2));
                 if (FolderPaths.depth(filter)<FolderPaths.MAX_DEPTH) {
                     Design.Glyph plus=d.button("plus",t(R.string.ui_new_subfolder),brandCoral(),() -> nameEdit("folders",null,null,filter+"/"));
-                    plus.scale=16; plus.setBackground(d.shape(Themes.mix(d.background,brandCoral(),.15f),14,0));
-                    LinearLayout.LayoutParams plusParams=lp(dp(28),dp(28));
+                    plus.scale=20;
+                    LinearLayout.LayoutParams plusParams=lp(dp(34),dp(34));
                     plusParams.setMarginStart(dp(9));
                     line.addView(plus,plusParams);
                 }
@@ -1977,7 +2046,7 @@ public final class MainActivity extends FragmentActivity {
     }
     private String snippet(NotesStore.Note n) {
         if (n.locked()) return t(R.string.ui_password_required);
-        String text=n.body.trim().replaceAll("\\s+"," ");
+        String text=NoteTable.plain(n.body).trim().replaceAll("\\s+"," ");
         if (text.isEmpty()) return n.attachments.isEmpty() ? t(R.string.ui_no_text) : n.attachments.get(0).name;
         if (tab.equals("search")) {
             int index=text.toLowerCase(Locale.ROOT).indexOf(query.trim().toLowerCase(Locale.ROOT));
@@ -2079,7 +2148,8 @@ public final class MainActivity extends FragmentActivity {
         Design.Glyph grip=new Design.Glyph(this,"grip",Themes.mix(d.muted,d.background,.35f));
         grip.scale=16;
         grip.setContentDescription(t(R.string.collections_drag_hint));
-        grip.setOnTouchListener((view,event) -> {
+        if (!dragEnabled) grip.setVisibility(View.INVISIBLE);
+        else grip.setOnTouchListener((view,event) -> {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN: grid.startDrag(card,event.getRawX(),event.getRawY()); return true;
                 case MotionEvent.ACTION_MOVE: grid.dragTo(event.getRawX(),event.getRawY()); return true;
@@ -2153,7 +2223,10 @@ public final class MainActivity extends FragmentActivity {
         content.addView(cards,lp(-1,-2));
     }
 
+    private boolean dragEnabled=true;
+
     private void buildModernCollections(LinearLayout parent) {
+        dragEnabled=!"false".equals(store.option("dragReorder","true"));
         ScrollView scroll=new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout content=d.column();
@@ -2167,12 +2240,24 @@ public final class MainActivity extends FragmentActivity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.addView(segmented(libraryGrid,grid -> change("libraryView",grid ? "grid" : "list")));
         bar.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
-        Design.Glyph sortGlyph=new Design.Glyph(this,"sort",d.muted);
+        // Toggle: turns dragging and reordering of every card on this page on or off.
+        LinearLayout dragToggle=d.row();
+        dragToggle.setGravity(Gravity.CENTER_VERTICAL);
+        dragToggle.setPadding(dp(10),dp(6),dp(12),dp(6));
+        int dragInk=dragEnabled ? brandTeal() : d.muted;
+        dragToggle.setBackground(d.shape(dragEnabled ? Themes.mix(d.background,brandTeal(),.12f) : Themes.mix(d.background,d.muted,.10f),16,
+            dragEnabled ? Themes.mix(d.background,brandTeal(),.35f) : 0));
+        Design.Glyph sortGlyph=new Design.Glyph(this,"sort",dragInk);
         sortGlyph.scale=18;
-        bar.addView(sortGlyph,lp(dp(24),dp(24)));
-        TextView hint=d.label(t(R.string.collections_drag_hint),14,d.muted,Design.SANS);
-        hint.setPadding(dp(6),0,dp(4),0);
-        bar.addView(hint,lp(-2,-2));
+        dragToggle.addView(sortGlyph,lp(dp(22),dp(22)));
+        TextView hint=d.label(t(dragEnabled ? R.string.collections_drag_hint : R.string.collections_drag_locked),13.5f,dragInk,Design.MEDIUM);
+        hint.setPadding(dp(6),0,0,0);
+        dragToggle.addView(hint,lp(-2,-2));
+        dragToggle.setSelected(dragEnabled);
+        dragToggle.setContentDescription(t(dragEnabled ? R.string.collections_drag_hint : R.string.collections_drag_locked));
+        d.press(dragToggle,.96f);
+        dragToggle.setOnClickListener(v -> { haptic(v); change("dragReorder",dragEnabled ? "false" : "true"); });
+        bar.addView(dragToggle,lp(-2,-2));
         content.addView(bar,lp(-1,-2));
         TextView libraryTitle=collectionsTitle(t(R.string.ui_library));
         libraryTitle.setPadding(dp(2),dp(16),0,dp(10));
@@ -3646,10 +3731,10 @@ public final class MainActivity extends FragmentActivity {
                 options.add(item("folder",t(R.string.ui_new_subfolder),() -> handler.post(() -> nameEdit("folders",null,null,filter+"/"))));
             options.add(item("edit",t(R.string.ui_folder_actions),() -> { String current=filter; handler.post(() -> collectionActions("folders",current)); }));
         }
-        if (modern()) options.add(item("grid",t(R.string.ui_note_view),this::chooseViewMode));
         options.add(item("list",t(R.string.ui_sort),this::sorting));
         options.add(item("box",t(R.string.ui_select_notes),this::startSelection));
-        options.add(editorChoice("note","Show All Notes",showAll,() -> change("showAll",String.valueOf(!showAll))));
+        options.add(editorChoice("grid",t(R.string.adaptive_grid),adaptiveGrid,() -> change("adaptiveGrid",String.valueOf(!adaptiveGrid))));
+        options.add(editorChoice("note",t(R.string.ui_show_all_notes),showAll,() -> change("showAll",String.valueOf(!showAll))));
         sheet(t(R.string.ui_note_list),options.toArray(new Item[0]));
     }
     private void batchActions() {
@@ -3834,46 +3919,55 @@ public final class MainActivity extends FragmentActivity {
         content.setPadding(contentMargin(),0,contentMargin(),dp(20));
         scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
         page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout appearance=settingGroup(content,t(R.string.ui_appearance));
+        LinearLayout viewBar=d.row();
+        viewBar.setGravity(Gravity.CENTER_VERTICAL);
+        viewBar.setPadding(dp(4),dp(10),dp(4),0);
+        viewBar.addView(segmented(settingsGrid(),asGrid -> change("settingsView",asGrid ? "grid" : "list")));
+        content.addView(viewBar,lp(-1,-2));
+        LinearLayout appearance=settingGrid(content,t(R.string.ui_appearance));
         setting(appearance,"collection",0xff4f9d9a,t(R.string.layout_setting),t(modern() ? R.string.layout_modern : R.string.layout_classic),() ->
             sheet(t(R.string.layout_setting),choice(t(R.string.layout_modern),modern(),() -> change("layout","modern")),
                 choice(t(R.string.layout_classic),!modern(),() -> change("layout","classic"))));
         setting(appearance,"theme",0xff7397d0,t(R.string.ui_theme),themeLabel(),() -> sheet(t(R.string.ui_theme),choice(t(R.string.ui_system_default),theme.equals("system"),() -> change("theme","system")),
             choice(t(R.string.ui_light),theme.equals("light"),() -> change("theme","light")),
             choice(t(R.string.ui_dark),theme.equals("dark"),() -> change("theme","dark")),
-            choice("Pure Black",theme.equals("black"),() -> change("theme","black"))));
-        setting(appearance,"theme",0xffa08bd0,"More Themes",theme.equals("black") || Themes.name(theme)==null ? "" : Themes.name(theme),() -> {
+            choice(t(R.string.ui_pure_black),theme.equals("black"),() -> change("theme","black"))));
+        setting(appearance,"theme",0xffa08bd0,t(R.string.ui_more_themes),theme.equals("black") || Themes.name(theme)==null ? "" : Themes.name(theme),() -> {
             themeList();
         });
         setting(appearance,"grid",0xffaa87cf,t(R.string.ui_note_view),gallery && !largeGallery ? t(R.string.ui_grid) : gallery ? t(R.string.ui_gallery) : t(R.string.ui_list),this::chooseViewMode);
         setting(appearance,"ordered",0xff6eaaa6,t(R.string.ui_sort),sortLabel(sort),this::sorting);
         String chosen=AppLanguage.selected(this);
         setting(appearance,"text",0xff9099ae,t(R.string.ui_language),
-            chosen.equals("en") ? "English" : chosen.equals("ar") ? "العربية" : chosen.equals("ru") ? t(R.string.ui_russian_endonym) : chosen.equals("es") ? "Español" : chosen.equals("fr") ? "Français" : chosen.equals("pt") ? "Português" : t(R.string.ui_language_system),
+            chosen.equals("en") ? "English" : chosen.equals("ar") ? "العربية" : chosen.equals("ru") ? t(R.string.ui_russian_endonym) : chosen.equals("es") ? "Español" : chosen.equals("fr") ? "Français" : chosen.equals("pt") ? "Português" : chosen.equals("de") ? "Deutsch" : chosen.equals("it") ? "Italiano" : t(R.string.ui_language_system),
             this::chooseLanguage);
         setting(appearance,"pulse",0xffb78bc5,t(R.string.ui_interface_motion),t(motion ? R.string.ui_on : R.string.ui_off),() ->
             sheet(t(R.string.ui_interface_motion),choice(t(R.string.ui_on),motion,() -> change("interfaceMotion","true")),
                 choice(t(R.string.ui_off),!motion,() -> change("interfaceMotion","false"))));
-        LinearLayout security=settingGroup(content,t(R.string.applock_group));
+        LinearLayout security=settingGrid(content,t(R.string.ui_security));
         boolean lockOn=appLockEnabled();
         setting(security,"fingerprint",0xff6eaaa6,t(R.string.applock_setting),t(lockOn ? R.string.ui_on : R.string.ui_off),this::chooseAppLock);
         if (lockOn) setting(security,"clock",0xff9099ae,t(R.string.applock_delay),appLockDelayLabel(),this::chooseAppLockDelay);
-        LinearLayout editing=settingGroup(content,t(R.string.ui_editor));
+        setting(security,"lock",0xff9099ae,store.hasPassword() ? t(R.string.ui_change_password) : t(R.string.ui_set_password),
+            store.hasPassword() ? t(R.string.ui_note_protection_2) : "",this::settingsPassword);
+        int available=store.hasPassword() ? BiometricVault.availability(this) : BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE;
+        if (biometricEnabled() || available==BiometricManager.BIOMETRIC_SUCCESS
+            || available==BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED) {
+            int status=available==BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ? R.string.ui_biometric_not_enrolled
+                : available!=BiometricManager.BIOMETRIC_SUCCESS ? R.string.ui_biometric_unavailable
+                : biometricEnabled() ? R.string.ui_on : R.string.ui_off;
+            setting(security,"fingerprint",0xff9099ae,t(R.string.ui_biometrics),t(status),this::settingsBiometric);
+        }
+        LinearLayout editing=settingGrid(content,t(R.string.ui_editor));
         setting(editing,"text",0xff7b9ed4,t(R.string.ui_text_size),size+" sp",() -> sheet(t(R.string.ui_text_size),choice(t(R.string.ui_compact_16_sp),size==16,() -> change("size","16")),
             choice(t(R.string.ui_default_18_sp),size==18,() -> change("size","18")),choice(t(R.string.ui_large_21_sp),size==21,() -> change("size","21")),
             choice(t(R.string.ui_extra_large_24_sp),size==24,() -> change("size","24"))));
-        addSettingDivider(editing);
         Switch feedback=new Switch(d.context);
-        feedback.setText(t(R.string.ui_haptic_feedback));
-        feedback.setTextColor(d.text); feedback.setTextSize(16); feedback.setTypeface(Design.SANS);
-        feedback.setPadding(dp(9),dp(6),dp(15),dp(6));
-        feedback.setMinimumHeight(dp(56)); feedback.setSwitchPadding(dp(10));
         feedback.setShowText(false); feedback.setChecked(vibrate);
         feedback.setHapticFeedbackEnabled(false);
         int[][] switchStates={{android.R.attr.state_checked},{}};
         feedback.setThumbTintList(new android.content.res.ColorStateList(switchStates,new int[]{0xfff5f5f7,d.dark ? 0xffa3a3ac : Color.WHITE}));
         feedback.setTrackTintList(new android.content.res.ColorStateList(switchStates,new int[]{d.accent,d.dark ? 0xff62626a : 0xffc1c1c9}));
-        feedback.setBackground(d.touch(Color.TRANSPARENT,15));
         feedback.setOnCheckedChangeListener((button,checked) -> {
             change("haptic",Boolean.toString(checked));
             if (checked && vibrate) haptic(host);
@@ -3883,25 +3977,9 @@ public final class MainActivity extends FragmentActivity {
                 showHome(false);
             }
         });
-        LinearLayout feedbackRow=d.row();
-        feedbackRow.setPadding(dp(15),0,0,0);
-        feedbackRow.addView(d.settingIcon("pulse",0xffb78bc5),lp(dp(27),dp(27)));
-        feedbackRow.addView(feedback,new LinearLayout.LayoutParams(0,-2,1));
-        feedbackRow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        feedbackRow.setOnClickListener(view -> feedback.performClick());
-        editing.addView(feedbackRow,lp(-1,-2));
-        LinearLayout security2=settingGroup(content,t(R.string.ui_security));
-        setting(security2,"lock",0xff9099ae,store.hasPassword() ? t(R.string.ui_change_password) : t(R.string.ui_set_password),
-            store.hasPassword() ? t(R.string.ui_note_protection_2) : "",this::settingsPassword);
-        int available=store.hasPassword() ? BiometricVault.availability(this) : BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE;
-        if (biometricEnabled() || available==BiometricManager.BIOMETRIC_SUCCESS
-            || available==BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED) {
-            int status=available==BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ? R.string.ui_biometric_not_enrolled
-                : available!=BiometricManager.BIOMETRIC_SUCCESS ? R.string.ui_biometric_unavailable
-                : biometricEnabled() ? R.string.ui_on : R.string.ui_off;
-            setting(security2,"fingerprint",0xff9099ae,t(R.string.ui_biometrics),t(status),this::settingsBiometric);
-        }
-        LinearLayout data=settingGroup(content,t(R.string.ui_data));
+        if (isGrid(editing)) gridAdd(editing,settingSwitchCard("pulse",0xffb78bc5,t(R.string.ui_haptic_feedback),feedback));
+        else { addSettingDivider(editing); editing.addView(settingSwitchCard("pulse",0xffb78bc5,t(R.string.ui_haptic_feedback),feedback),lp(-1,-2)); }
+        LinearLayout data=settingGrid(content,t(R.string.ui_data));
         setting(data,"share",0xff7397d0,t(R.string.ui_export_all_notes),"",this::massExport);
         setting(data,"archive",0xff78b690,t(R.string.ui_create_backup),"",() -> document(SAVE_BACKUP,backupEncrypted() ? "application/octet-stream" : "application/zip",
             backupEncrypted() ? "Tadwina-backup.gfb" : getString(R.string.backup_filename)));
@@ -3918,7 +3996,7 @@ public final class MainActivity extends FragmentActivity {
         setting(data,"undo",0xffca9d72,t(R.string.ui_restore_from_backup),"",() -> sheet(t(R.string.ui_restore_from_backup),
             item("archive",t(R.string.ui_from_zip_file),() -> document(RESTORE_BACKUP,"*/*",null)),
             item("folder",t(R.string.ui_from_automatic_backup_folder),() -> pickBackupTree(RESTORE_TREE))));
-        LinearLayout info=settingGroup(content,t(R.string.ui_about));
+        LinearLayout info=settingGrid(content,t(R.string.ui_about));
         setting(info,"note",0xffa0a0b0,getString(R.string.launcher_name),t(R.string.ui_version)+versionName(),this::about);
         if (animate && d.animate()) {
             page.setAlpha(.78f);
@@ -3934,7 +4012,9 @@ public final class MainActivity extends FragmentActivity {
             choice(t(R.string.ui_russian_endonym),chosen.equals("ru"),() -> selectLanguage("ru")),
             choice("Español",chosen.equals("es"),() -> selectLanguage("es")),
             choice("Français",chosen.equals("fr"),() -> selectLanguage("fr")),
-            choice("Português",chosen.equals("pt"),() -> selectLanguage("pt")));
+            choice("Português",chosen.equals("pt"),() -> selectLanguage("pt")),
+            choice("Deutsch",chosen.equals("de"),() -> selectLanguage("de")),
+            choice("Italiano",chosen.equals("it"),() -> selectLanguage("it")));
     }
 
     private void selectLanguage(String language) {
@@ -3948,21 +4028,25 @@ public final class MainActivity extends FragmentActivity {
     private void chooseViewMode() {
         sheet(t(R.string.ui_note_view),choice(t(R.string.ui_list),!gallery,() -> change("gallery","false")),
             choice(t(R.string.ui_grid),gallery && !previewGallery && !largeGallery,() -> change("gallery","true")),
-            choice(t(R.string.ui_gallery),largeGallery,() -> change("gallery","large")));
+            choice(t(R.string.ui_gallery),largeGallery,() -> change("gallery","large")),
+            editorChoice("grid",t(R.string.adaptive_grid),adaptiveGrid,() -> change("adaptiveGrid",Boolean.toString(!adaptiveGrid))));
     }
     private String versionName() {
         try { return getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
         catch (android.content.pm.PackageManager.NameNotFoundException error) { return ""; }
     }
     private void openScreen(String destination) {
+        hideKeyboard();
         screen=destination;
         showHome(true);
+        if (root!=null) { root.setFocusableInTouchMode(true); root.requestFocus(); }
+        hideKeyboard();
     }
 
     private void leaveSettingsPage() {
         switch (screen) {
             case "privacy": case "license": case "components": openScreen("about"); return;
-            case "about": case "backup": openScreen("settings"); return;
+            case "about": case "backup": case "themes": openScreen("settings"); return;
             case "settings": dismissPanel(root.getChildAt(0),false,() -> {
                 screen="";
                 showHome(false);
@@ -4237,6 +4321,20 @@ public final class MainActivity extends FragmentActivity {
         catch (SecurityException ignored) { /* The provider already revoked the grant. */ }
     }
 
+    private boolean settingsGrid() { return !"list".equals(store.option("settingsView","grid")); }
+
+    private LinearLayout settingGrid(LinearLayout content,String name) {
+        if (!settingsGrid()) return settingGroup(content,name);
+        TextView heading=d.label(name,16,d.muted,Design.MEDIUM);
+        heading.setAccessibilityHeading(true);
+        heading.setPadding(dp(6),dp(20),dp(6),dp(8));
+        content.addView(heading,lp(-1,-2));
+        LinearLayout grid=d.column();
+        grid.setTag("settings-grid");
+        content.addView(grid,lp(-1,-2));
+        return grid;
+    }
+
     private LinearLayout settingGroup(LinearLayout content,String name) {
         TextView heading=d.label(name,13,d.muted,Design.MEDIUM);
         heading.setAccessibilityHeading(true);
@@ -4245,21 +4343,113 @@ public final class MainActivity extends FragmentActivity {
         content.addView(heading,lp(-1,-2));
         return settingSurface(content);
     }
-    private LinearLayout settingSurface(LinearLayout content) {
-        LinearLayout group=d.column();
-        group.setBackground(d.surface(18,false));
-        group.setElevation(dp(d.dark ? 2 : 1));
-        group.setClipToOutline(true);
-        if (!d.dark) {
-            content.setClipChildren(false);
-            content.setClipToPadding(false);
-            if (content.getParent() instanceof ViewGroup) ((ViewGroup)content.getParent()).setClipChildren(false);
+
+    private boolean isGrid(LinearLayout group) { return "settings-grid".equals(group.getTag()); }
+
+    /** Two-column card grid used by Settings and the other option pages. */
+    private void gridAdd(LinearLayout grid,View card) {
+        LinearLayout row=null;
+        if (grid.getChildCount()>0) {
+            View last=grid.getChildAt(grid.getChildCount()-1);
+            if (last instanceof LinearLayout && "pair".equals(last.getTag()) && ((LinearLayout)last).getChildCount()<2) row=(LinearLayout)last;
         }
-        content.addView(group,lp(-1,-2));
-        return group;
+        if (row==null) {
+            row=d.row();
+            row.setTag("pair");
+            row.setWeightSum(2);
+            row.setBaselineAligned(false);
+            grid.addView(row,lp(-1,-2));
+        }
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-1,1);
+        params.setMargins(dp(4),dp(5),dp(4),dp(5));
+        row.addView(card,params);
+    }
+
+    private void styleSettingCard(LinearLayout card) {
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setMinimumHeight(dp(56));
+        card.setPadding(dp(9),dp(7),dp(6),dp(7));
+        int fill=d.dark ? d.panel : Themes.mix(d.background,brandTeal(),.04f);
+        int edge=d.dark ? d.line : Themes.mix(d.background,brandTeal(),.08f);
+        card.setBackground(d.shape(fill,14,edge));
+    }
+
+    private LinearLayout settingCard(String icon,int tint,String label,String value,Runnable action) {
+        LinearLayout card=d.row();
+        styleSettingCard(card);
+        Design.Glyph badge=d.settingIcon(icon,tint);
+        badge.scale=18;
+        badge.setBackground(d.shape(badgeFill(tint),10,0));
+        card.addView(badge,lp(dp(34),dp(34)));
+        LinearLayout text=d.column();
+        text.setGravity(Gravity.CENTER_VERTICAL);
+        text.setPadding(dp(9),0,dp(3),0);
+        TextView title=d.label(label,14,d.text,Design.MEDIUM);
+        title.setMaxLines(1);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        // The whole name stays on one line: the text shrinks instead of being cut.
+        title.setAutoSizeTextTypeUniformWithConfiguration(9,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        text.addView(title,lp(-1,-2));
+        if (value!=null && !value.isEmpty()) {
+            TextView sub=d.label(value,12,Themes.mix(d.muted,tint,.35f),Design.SANS);
+            sub.setMaxLines(1);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            text.addView(sub,lp(-1,-2));
+        }
+        card.addView(text,new LinearLayout.LayoutParams(0,-2,1));
+        Design.Glyph next=new Design.Glyph(this,"next",d.muted);
+        next.scale=12;
+        card.addView(next,lp(dp(16),dp(30)));
+        card.setFocusable(true);
+        card.setContentDescription(value==null || value.isEmpty() ? label : label+", "+value);
+        d.press(card,.98f);
+        card.setOnClickListener(v -> { haptic(v); action.run(); });
+        return card;
+    }
+
+    private int badgeFill(int tint) {
+        float[] hsv=new float[3];
+        Color.colorToHSV(tint,hsv);
+        return Color.HSVToColor(new float[]{hsv[0],hsv[1]*.50f,d.dark ? .26f : .93f});
+    }
+
+    private LinearLayout settingSwitchCard(String icon,int tint,String label,Switch control) {
+        LinearLayout card=d.row();
+        styleSettingCard(card);
+        Design.Glyph badge=d.settingIcon(icon,tint);
+        badge.scale=18;
+        badge.setBackground(d.shape(badgeFill(tint),10,0));
+        card.addView(badge,lp(dp(34),dp(34)));
+        TextView title=d.label(label,14,d.text,Design.MEDIUM);
+        title.setMaxLines(1);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setAutoSizeTextTypeUniformWithConfiguration(9,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        title.setPadding(dp(9),0,dp(3),0);
+        card.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        control.setScaleX(.85f);
+        control.setScaleY(.85f);
+        card.addView(control,lp(-2,-2));
+        d.press(card,.98f);
+        card.setOnClickListener(v -> control.performClick());
+        return card;
+    }
+
+    private void setting(LinearLayout content,String icon,int tint,String label,String value,Runnable action) {
+        if (isGrid(content)) { gridAdd(content,settingCard(icon,tint,label,value,action)); return; }
+        addSettingDivider(content);
+        LinearLayout row=menuRow("",label,value,d.text,action);
+        row.setMinimumHeight(dp(56));
+        row.setPadding(dp(15),dp(6),dp(9),dp(6));
+        LinearLayout.LayoutParams badge=lp(dp(27),dp(27));
+        badge.rightMargin=dp(3);
+        row.addView(d.settingIcon(icon,tint),0,badge);
+        Design.Glyph next=new Design.Glyph(this,"next",d.muted);
+        next.scale=15;
+        row.addView(next,lp(dp(22),dp(33)));
+        content.addView(row,lp(-1,-2));
     }
     private void addSettingDivider(LinearLayout content) {
-        if (content.getChildCount()==0) return;
+        if (content.getChildCount()==0 || isGrid(content)) return;
         LinearLayout.LayoutParams inset=lp(-1,1);
         inset.setMargins(dp(15),0,dp(15),0);
         content.addView(d.rule(),inset);
@@ -4277,40 +4467,100 @@ public final class MainActivity extends FragmentActivity {
         row.addView(next,lp(dp(22),dp(33)));
         content.addView(row,lp(-1,-2));
     }
-    private void themeList() {
-        LinearLayout rows=d.column();
+    private void themeList() { openScreen("themes"); }
+
+    /** Full-page theme picker: light themes on the left, their dark counterparts on the right. */
+    private void themePage(boolean animate) {
+        LinearLayout page=d.column();
+        page.setBackgroundColor(d.background);
+        root.addView(page,lp(-1,-1));
+        LinearLayout head=d.row();
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(8),dp(10),dp(12),dp(8));
+        head.addView(d.button("back",t(R.string.ui_back),d.text,this::leaveSettingsPage),lp(dp(48),dp(48)));
+        TextView title=d.heading(t(R.string.ui_more_themes),22,d.text);
+        head.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        page.addView(head,lp(-1,-2));
         ScrollView scroll=new ScrollView(this);
-        scroll.setBackgroundColor(d.panel);
-        scroll.addView(rows);
-        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(d.context).setView(scroll).create();
-        String[][] sorted=Themes.ALL.clone();
-        Arrays.sort(sorted,(x,y) -> {
-            int gx=Themes.dark(x[0])?1:0, gy=Themes.dark(y[0])?1:0;
-            if(gx!=gy) return Integer.compare(gx,gy);
-            return x[1].compareToIgnoreCase(y[1]);
-        });
-        String groupName="";
-        for (String[] entry:sorted) {
-            String group=Themes.dark(entry[0])?"Dark themes":"Light themes";
-            if(!group.equals(groupName)) { TextView heading=d.label(group,13,d.muted,Design.MEDIUM); heading.setPadding(dp(16),dp(14),dp(16),dp(7)); rows.addView(heading,lp(-1,-2)); groupName=group; }
-            int[] p=Themes.get(entry[0]);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout list=d.column();
+        list.setPadding(dp(10),dp(4),dp(10),dp(24));
+        scroll.addView(list,new ScrollView.LayoutParams(-1,-2));
+        page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        // Built-in themes first, then every palette theme sorted by name.
+        ArrayList<String[]> light=new ArrayList<>(), dark=new ArrayList<>();
+        for (String[] entry:Themes.ALL) (Themes.dark(entry[0]) ? dark : light).add(entry);
+        light.sort((x,y) -> x[1].compareToIgnoreCase(y[1]));
+        dark.sort((x,y) -> x[1].compareToIgnoreCase(y[1]));
+        ArrayList<String[]> lightAll=new ArrayList<>(), darkAll=new ArrayList<>();
+        lightAll.addAll(light);
+        darkAll.addAll(dark);
+        int rows=Math.max(lightAll.size(),darkAll.size());
+        for (int i=0;i<rows;i++) {
             LinearLayout row=d.row();
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(16),dp(12),dp(16),dp(12));
-            for (int color:new int[]{p[0],p[4]}) {
-                View swatch=new View(this);
-                swatch.setBackground(d.shape(color,11,d.muted));
-                LinearLayout.LayoutParams size=lp(dp(22),dp(22));
-                size.setMarginEnd(dp(5));
-                row.addView(swatch,size);
+            row.setWeightSum(2);
+            row.setBaselineAligned(false);
+            for (int side=0;side<2;side++) {
+                ArrayList<String[]> column=side==0 ? lightAll : darkAll;
+                LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(66),1);
+                params.setMargins(dp(4),dp(4),dp(4),dp(4));
+                if (i<column.size()) row.addView(themeCard(column.get(i),side==1),params);
+                else row.addView(new View(this),params);
             }
-            boolean chosen=theme.equals(entry[0]);
-            row.addView(d.label("  "+entry[1],16,d.text,Design.MEDIUM),new LinearLayout.LayoutParams(0,-2,1));
-            row.addView(d.label(chosen ? "✓" : "○",18,chosen ? d.accent : d.muted,Design.MEDIUM));
-            row.setOnClickListener(v -> { dialog.dismiss(); change("theme",entry[0]); });
-            rows.addView(row,lp(-1,-2));
+            list.addView(row,lp(-1,-2));
         }
-        dialog.show();
+        if (animate && d.animate()) {
+            page.setAlpha(.78f);
+            page.setTranslationY(dp(18));
+            page.animate().alpha(1f).translationY(0).setDuration(235).setInterpolator(PANEL_ENTER).start();
+        }
+    }
+
+    private View themeCard(String[] entry,boolean darkCard) {
+        String key=entry[0];
+        int[] p=Themes.get(key);
+        int first, second;
+        if (p!=null) { first=p[0]; second=p[4]; }
+        else if (key.equals("dark")) { first=0xff232328; second=0xff8fb4ff; }
+        else if (key.equals("black")) { first=0xff000000; second=0xffffffff; }
+        else if (key.equals("system")) { first=0xffdadae0; second=0xff4a6fd8; }
+        else { first=0xfff1f1f4; second=0xff4a6fd8; }
+        boolean chosen=theme.equals(key);
+        int fill=darkCard ? 0xff1f2a33 : 0xffffffff;
+        int ink=darkCard ? 0xfff2f5f7 : 0xff1c2126;
+        int sub=darkCard ? 0xffa3adb5 : 0xff8a949b;
+        LinearLayout card=d.row();
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(10),dp(6),dp(12),dp(6));
+        card.setBackground(d.shape(fill,16,chosen ? d.accent : darkCard ? 0xff1f2a33 : 0xffe6e8ec));
+        FrameLayout dots=new FrameLayout(this);
+        View one=new View(this), two=new View(this);
+        one.setBackground(d.shape(first,13,darkCard ? 0xff3b4752 : 0xffd5d8dd));
+        two.setBackground(d.shape(second,13,0));
+        dots.addView(one,new FrameLayout.LayoutParams(dp(26),dp(26),Gravity.START|Gravity.CENTER_VERTICAL));
+        dots.addView(two,new FrameLayout.LayoutParams(dp(26),dp(26),Gravity.END|Gravity.CENTER_VERTICAL));
+        card.addView(dots,lp(dp(44),dp(32)));
+        LinearLayout text=d.column();
+        text.setPadding(dp(9),0,dp(4),0);
+        TextView name=d.label(entry[1],14,ink,Design.MEDIUM);
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        text.addView(name,lp(-1,-2));
+        text.addView(d.label(t(darkCard ? R.string.ui_dark : R.string.ui_light),12,sub,Design.SANS),lp(-1,-2));
+        card.addView(text,new LinearLayout.LayoutParams(0,-2,1));
+        FrameLayout radio=new FrameLayout(this);
+        GradientDrawable ring=new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        ring.setColor(chosen ? d.accent : Color.TRANSPARENT);
+        ring.setStroke(dp(2),chosen ? d.accent : sub);
+        radio.setBackground(ring);
+        if (chosen) radio.addView(new Design.Glyph(this,"check",Color.WHITE),new FrameLayout.LayoutParams(dp(18),dp(18),Gravity.CENTER));
+        card.addView(radio,lp(dp(22),dp(22)));
+        card.setContentDescription(entry[1]);
+        card.setFocusable(true);
+        d.press(card,.97f);
+        card.setOnClickListener(v -> { haptic(v); change("theme",key); });
+        return card;
     }
 
     private String themeLabel() { return Themes.name(theme)!=null ? Themes.name(theme) : theme.equals("dark") ? t(R.string.ui_dark) : theme.equals("light") ? t(R.string.ui_light) : t(R.string.ui_system_default); }
@@ -4332,6 +4582,7 @@ public final class MainActivity extends FragmentActivity {
             case "interfaceMotion": motion=Boolean.parseBoolean(value); applyDesign(); break;
             case "sort": sort=value; resetList(); break;
             case "showAll": showAll=Boolean.parseBoolean(value); resetList(); break;
+            case "adaptiveGrid": adaptiveGrid=Boolean.parseBoolean(value); resetList(); break;
             case "gallery": gallery=!"false".equals(value); previewGallery=false; largeGallery="large".equals(value); resetList(); break;
             case "haptic": vibrate=Boolean.parseBoolean(value); return;
             case "size": size=Integer.parseInt(value); break;
@@ -4549,20 +4800,25 @@ public final class MainActivity extends FragmentActivity {
     Dialog sheet(String title,Item... items) {
         Dialog dialog=new Dialog(d.context);
         LinearLayout panel=d.column();
-        panel.setBackground(new GlassSurface(d.dark,false,false,dp(23),dp(1),true));
-        panel.setPadding(dp(9),dp(4),dp(9),dp(8));
+        panel.setBackground(new GlassSurface(d.dark,false,false,dp(26),dp(1),true));
+        panel.setPadding(dp(12),dp(8),dp(12),dp(12));
+        View handle=new View(this);
+        handle.setBackground(d.shape(Themes.mix(d.panel,d.muted,.35f),3,0));
+        LinearLayout.LayoutParams handleParams=lp(dp(42),dp(5));
+        handleParams.gravity=Gravity.CENTER_HORIZONTAL;
+        handleParams.bottomMargin=dp(4);
+        panel.addView(handle,handleParams);
         LinearLayout head=d.row();
-        head.setPadding(dp(7),0,0,0);
-        TextView name=d.heading(title,19,d.text);
+        head.setPadding(dp(8),dp(4),0,dp(4));
+        TextView name=d.heading(title,21,d.text);
         name.setMaxLines(2); name.setEllipsize(TextUtils.TruncateAt.END);
         name.setAccessibilityHeading(true);
         head.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-        Design.Glyph close=d.button("close",t(R.string.ui_close_menu),d.muted,dialog::dismiss);
-        close.scale=17;
+        Design.Glyph close=d.button("close",t(R.string.ui_close_menu),d.text,dialog::dismiss);
+        close.scale=19;
         head.addView(close,lp(dp(48),dp(48)));
         panel.addView(head,lp(-1,-2));
-        addSettingDivider(panel);
-        int maxHeight=(int)(getResources().getDisplayMetrics().heightPixels*.61);
+        int maxHeight=(int)(getResources().getDisplayMetrics().heightPixels*.66);
         ScrollView scroll=new ScrollView(this) {
             @Override protected void onMeasure(int widthSpec,int heightSpec) {
                 int available=View.MeasureSpec.getSize(heightSpec);
@@ -4572,24 +4828,113 @@ public final class MainActivity extends FragmentActivity {
         };
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout rows=d.column();
-        rows.setPadding(0,dp(3),0,0);
+        rows.setPadding(0,dp(6),0,dp(2));
         scroll.addView(rows,new ScrollView.LayoutParams(-1,-2));
+        // Items are laid out as a grid of tiles; headings and group starts open a new block.
+        ArrayList<Item> block=new ArrayList<>();
+        String blockHeading=null;
+        boolean firstBlock=true;
         for (Item item : items) {
-            if (item.heading!=null) {
-                if (rows.getChildCount()>0) addSettingDivider(rows);
-                TextView heading=d.label(item.heading,12,d.muted,Design.MEDIUM);
-                heading.setAccessibilityHeading(true);
-                heading.setPadding(dp(12),dp(9),dp(12),dp(3));
-                rows.addView(heading,lp(-1,-2));
-            } else if ((item.groupStart || item.danger) && rows.getChildCount()>0) addSettingDivider(rows);
-            LinearLayout row=sheetRow(item,() -> { dialog.dismiss(); item.action.run(); });
-            if (item.tint!=0) for (int c=0;c<row.getChildCount();c++) if (row.getChildAt(c) instanceof TextView) ((TextView)row.getChildAt(c)).setTextColor(item.tint);
-            rows.addView(row,lp(-1,-2));
+            if (!block.isEmpty() && (item.heading!=null || item.groupStart)) {
+                addTileBlock(rows,blockHeading,block,dialog,firstBlock);
+                firstBlock=false;
+                block=new ArrayList<>();
+                blockHeading=null;
+            }
+            if (item.heading!=null) blockHeading=item.heading;
+            block.add(item);
         }
+        if (!block.isEmpty()) addTileBlock(rows,blockHeading,block,dialog,firstBlock);
         panel.addView(scroll,lp(-1,-2));
         dialog.setCanceledOnTouchOutside(true);
         presentBottom(dialog,panel);
         return dialog;
+    }
+
+    private void addTileBlock(LinearLayout rows,String heading,List<Item> block,Dialog dialog,boolean first) {
+        if (heading!=null) {
+            TextView label=d.label(heading,14,d.muted,Design.MEDIUM);
+            label.setAccessibilityHeading(true);
+            label.setPadding(dp(8),first ? dp(2) : dp(12),dp(8),dp(6));
+            rows.addView(label,lp(-1,-2));
+        } else if (!first) gap(rows,6);
+        int total=block.size();
+        // Titled blocks (Typeface, Lists, ...) use wide two-column pills; plain menus use square tiles.
+        boolean pills=heading!=null;
+        // First row of a long menu holds four compact tiles, every other row three.
+        int index=0;
+        boolean firstRow=true;
+        while (index<total) {
+            int columns=pills ? 2 : total<=4 ? Math.max(total,total<=2 ? 2 : total) : (firstRow && total>=8 ? 4 : 3);
+            LinearLayout row=d.row();
+            row.setWeightSum(columns);
+            row.setBaselineAligned(false);
+            int height=pills ? 56 : columns==4 ? 104 : 96;
+            for (int c=0;c<columns && index<total;c++,index++) {
+                LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(height),1);
+                params.setMargins(dp(4),dp(4),dp(4),dp(4));
+                row.addView(pills ? pillTile(block.get(index),dialog) : gridTile(block.get(index),dialog),params);
+            }
+            rows.addView(row,lp(-1,-2));
+            firstRow=false;
+        }
+    }
+
+    private View pillTile(Item item,Dialog dialog) {
+        LinearLayout pill=d.row();
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(dp(14),dp(6),dp(10),dp(6));
+        int ink=item.tint!=0 ? item.tint : item.danger ? d.danger : d.text;
+        pill.setBackground(d.shape(item.checked ? Themes.mix(d.panel,d.accent,.16f) : Themes.mix(d.panel,d.text,d.dark ? .07f : .045f),
+            18,item.checked ? d.accent : Themes.mix(d.panel,d.text,.10f)));
+        if (!item.icon.isEmpty()) {
+            Design.Glyph icon=new Design.Glyph(this,item.icon,item.checked ? d.accent : d.dark ? d.muted : Themes.mix(d.text,d.muted,.35f));
+            icon.scale=22;
+            icon.drawSelectedState=false;
+            pill.addView(icon,lp(dp(28),dp(28)));
+        }
+        TextView label=d.label(item.label,15,ink,Design.MEDIUM);
+        label.setMaxLines(2);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setPadding(dp(10),0,0,0);
+        pill.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        pill.setContentDescription(item.label);
+        pill.setFocusable(true);
+        pill.setSelected(item.checked);
+        d.press(pill,.97f);
+        pill.setOnClickListener(v -> { haptic(v); dialog.dismiss(); item.action.run(); });
+        return pill;
+    }
+
+    private View gridTile(Item item,Dialog dialog) {
+        LinearLayout tile=d.column();
+        tile.setGravity(Gravity.CENTER);
+        tile.setPadding(dp(5),dp(8),dp(5),dp(8));
+        int ink=item.tint!=0 ? item.tint : item.danger ? d.danger : d.text;
+        int iconInk=item.tint!=0 ? item.tint : item.danger ? d.danger : d.dark ? d.muted : Themes.mix(d.text,d.muted,.35f);
+        tile.setBackground(d.shape(item.checked ? Themes.mix(d.panel,d.accent,.16f) : Themes.mix(d.panel,d.text,d.dark ? .07f : .045f),
+            20,item.checked ? d.accent : Themes.mix(d.panel,d.text,.10f)));
+        String symbol=item.icon.isEmpty() || item.icon.equals("check") ? (item.checked ? "check" : "") : item.icon;
+        if (!symbol.isEmpty()) {
+            Design.Glyph icon=new Design.Glyph(this,symbol,item.checked && item.icon.isEmpty() ? d.accent : iconInk);
+            icon.scale=25;
+            icon.drawSelectedState=false;
+            tile.addView(icon,lp(dp(32),dp(32)));
+        }
+        TextView label=d.label(item.label,13,ink,Design.SANS);
+        label.setGravity(Gravity.CENTER);
+        label.setMaxLines(3);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setLineSpacing(0,.98f);
+        LinearLayout.LayoutParams labelParams=lp(-1,-2);
+        labelParams.topMargin=dp(symbol.isEmpty() ? 0 : 6);
+        tile.addView(label,labelParams);
+        tile.setContentDescription(item.label);
+        tile.setFocusable(true);
+        tile.setSelected(item.checked);
+        d.press(tile,.96f);
+        tile.setOnClickListener(v -> { haptic(v); dialog.dismiss(); item.action.run(); });
+        return tile;
     }
 
     private void presentBottom(Dialog dialog,View panel) { presentBottom(dialog,panel,false); }

@@ -199,4 +199,10 @@
     <string name="vault_group_delete_detail">"Las credenciales de este grupo se conservan y siguen disponibles en «Todas»."</string>
     <string name="ui_subfolders">"Subcarpetas"</string>
     <string name="ui_folder_actions">"Opciones de la carpeta"</string>
+    <string name="theme_select">"Elegir tema"</string>
+    <string name="collections_drag_locked">"Orden bloqueado"</string>
+    <string name="ui_more_themes">"Más temas"</string>
+    <string name="adaptive_grid">"Cuadrícula adaptable: tamaño según el contenido"</string>
+    <string name="ui_show_all_notes">"Mostrar todas las notas"</string>
+    <string name="ui_pure_black">"Negro puro"</string>
 </resources>

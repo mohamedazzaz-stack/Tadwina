@@ -164,7 +164,7 @@ final class EditorPane extends LinearLayout {
         barTeal=d.dark ? android.graphics.Color.rgb(96,196,184) : android.graphics.Color.rgb(13,73,76);
         barCoral=android.graphics.Color.rgb(238,111,79);
         if (toolbar.getChildCount()>0) toolbar.getChildAt(0).setBackground(d.shape(
-            d.dark ? Themes.mix(d.panel,d.accent,.06f) : android.graphics.Color.rgb(246,239,222),28,0));
+            d.dark ? Themes.mix(d.panel,d.accent,.06f) : Themes.mix(d.panel,d.accent,.14f),28,0));
         scroll.setOnScrollChangeListener((view,x,y,oldX,oldY) -> refreshGlass());
         ribbon.addView(formatting);
         toolbar.addView(ribbon,new FrameLayout.LayoutParams(-1,-1));
@@ -481,6 +481,115 @@ final class EditorPane extends LinearLayout {
 
     private android.app.AlertDialog tableSheet;
 
+    /** Inserts a ready-made table at the cursor (no questions asked); inside a table it adds a row. */
+    private void insertTable() {
+        if (readOnly) return;
+        Editable value=body.getText();
+        String text=value.toString();
+        int[] picked=selection();
+        int[] range=NoteTable.find(text,picked[0]);
+        if (range!=null) { tableAddRow(range); return; }
+        String table=NoteTable.write(NoteTable.empty(2,2));
+        int start=picked[0], end=picked[1];
+        if (start>0 && text.charAt(start-1)!='\n') table="\n"+table;
+        boolean needsBreak=end>=text.length() || text.charAt(end)!='\n';
+        if (needsBreak) table=table+"\n";
+        String insertion=table;
+        int caret=start+insertion.length()+(needsBreak ? 0 : 1);
+        edit(() -> {
+            value.replace(start,end,insertion);
+            body.setSelection(Math.min(value.length(),caret));
+        });
+    }
+
+    private void commitTable(int[] range,String original,List<List<String>> cells) {
+        Editable value=body.getText();
+        if (range[1]>value.length() || !value.toString().substring(range[0],range[1]).equals(original)) return;
+        String table=NoteTable.write(cells);
+        edit(() -> {
+            value.replace(range[0],range[1],table);
+            body.setSelection(Math.min(value.length(),range[0]+table.length()+1));
+        });
+    }
+
+    private void tableAddRow(int[] range) {
+        if (readOnly) return;
+        String original=body.getText().toString().substring(range[0],range[1]);
+        List<List<String>> cells=NoteTable.parse(original);
+        if (cells.size()>=50) return;
+        commitTable(range,original,NoteTable.withRow(cells));
+    }
+
+    private void tableAddColumn(int[] range) {
+        if (readOnly) return;
+        String original=body.getText().toString().substring(range[0],range[1]);
+        List<List<String>> cells=NoteTable.parse(original);
+        if (cells.get(0).size()>=12) return;
+        commitTable(range,original,NoteTable.withColumn(cells));
+    }
+
+    /** Tapping a cell opens a small editor for that cell, with row / column removal. */
+    private void tableEditCell(int[] range,int row,int column) {
+        if (readOnly) return;
+        String original=body.getText().toString().substring(range[0],range[1]);
+        List<List<String>> cells=NoteTable.parse(original);
+        if (row>=cells.size() || column>=cells.get(0).size()) return;
+        android.app.Dialog dialog=new android.app.Dialog(d.context);
+        LinearLayout panel=ModuleUi.panel(d);
+        TextView head=d.heading(host.getString(R.string.ui_table_cell),20,d.text);
+        head.setPadding(d.dp(6),0,d.dp(6),d.dp(10));
+        panel.addView(head,new LinearLayout.LayoutParams(-1,-2));
+        EditText field=ModuleUi.field(d,host.getString(R.string.ui_table_cell),cells.get(row).get(column),
+            android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        field.setSingleLine(true);
+        field.setSelection(field.length());
+        panel.addView(field,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout removal=d.row();
+        removal.setPadding(0,d.dp(8),0,0);
+        if (cells.size()>1) {
+            TextView deleteRow=d.action("−  "+host.getString(R.string.ui_delete_row),() -> {
+                dialog.dismiss();
+                List<List<String>> next=new ArrayList<>(cells);
+                next.remove(row);
+                commitTable(range,original,next);
+            });
+            deleteRow.setTextColor(d.danger);
+            removal.addView(deleteRow,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        if (cells.get(0).size()>1) {
+            TextView deleteColumn=d.action("−  "+host.getString(R.string.ui_delete_column),() -> {
+                dialog.dismiss();
+                for (List<String> line:cells) line.remove(column);
+                commitTable(range,original,cells);
+            });
+            deleteColumn.setTextColor(d.danger);
+            removal.addView(deleteColumn,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        panel.addView(removal,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout buttons=d.row();
+        buttons.setGravity(android.view.Gravity.END);
+        buttons.addView(d.action(host.getString(R.string.ui_cancel),dialog::dismiss));
+        Runnable save=() -> {
+            dialog.dismiss();
+            cells.get(row).set(column,field.getText().toString().replace('\n',' ').trim());
+            commitTable(range,original,cells);
+        };
+        buttons.addView(d.action(host.getString(R.string.ui_done),save));
+        field.setOnEditorActionListener((view,action,event) -> { save.run(); return true; });
+        panel.addView(buttons,new LinearLayout.LayoutParams(-1,-2));
+        ModuleUi.show(host,d,dialog,panel,true);
+        field.requestFocus();
+    }
+
+    /** Called when the person taps something drawn by a table row. */
+    private void tableTap(int lineStart,int hit,int row) {
+        int[] range=NoteTable.find(body.getText().toString(),lineStart);
+        if (range==null) return;
+        if (hit==NoteTable.HIT_ADD_COLUMN) tableAddColumn(range);
+        else if (hit==NoteTable.HIT_ADD_ROW) tableAddRow(range);
+        else if (hit>=NoteTable.HIT_CELL) tableEditCell(range,row,hit-NoteTable.HIT_CELL);
+    }
+
     /** Creates a table at the cursor, or edits the one the cursor is in. */
     private void tableDialog() {
         if (readOnly) return;
@@ -722,12 +831,24 @@ final class EditorPane extends LinearLayout {
             first=prior;
         }
         long expected=0;
+        // A list that follows other numbered lines (separated by text) keeps its own starting number;
+        // only the very first list of the note is restarted at 1.
+        boolean earlierList=false;
+        for (int pos=0;pos<first && !earlierList;) {
+            int end=lineEnd(text,pos);
+            if (NUMBERED.matcher(text.subSequence(pos,end)).find()) earlierList=true;
+            pos=end+1;
+        }
         int boundary=lineEnd(text,finish);
         for (int pos=first;pos<text.length();) {
             int end=lineEnd(text,pos);
             Matcher marker=NUMBERED.matcher(text.subSequence(pos,end));
             if (marker.find()) {
-                if (expected==0) expected=1;
+                if (expected==0) {
+                    long own=Long.parseLong(marker.group(1));
+                    expected=earlierList || own==1 ? own : 1;
+                    earlierList=true;
+                }
                 String number=Long.toString(expected++);
                 if (!number.equals(marker.group(1))) {
                     int delta=number.length()-marker.group(1).length();
@@ -1038,7 +1159,7 @@ final class EditorPane extends LinearLayout {
         actions.add(host.under(t(R.string.ui_blocks),host.editorChoice("quote",t(R.string.ui_quote),RichText.QUOTE.equals(style),() -> lineStyle(RichText.QUOTE))));
         actions.add(host.item("rule",t(R.string.ui_divider),this::rule));
         actions.add(host.editorChoice("code",t(R.string.ui_code_block),"codeblock".equals(style),() -> block("codeblock")));
-        actions.add(host.item("table",t(R.string.ui_insert_table),() -> post(this::tableDialog)));
+        actions.add(host.item("table",t(R.string.ui_insert_table),() -> post(this::insertTable)));
         host.sheet(t(R.string.ui_paragraph_style),actions.toArray(new MainActivity.Item[0]));
     }
 
@@ -1079,20 +1200,31 @@ final class EditorPane extends LinearLayout {
         int[] selected = selection();
         Editable text = body.getText();
         int start = selected[0], end = selected[1];
+        int caretStart = start, caretEnd = end;
         if (start == end) {
-            boolean active = typing.containsKey(kind) ? typing.get(kind) :
-                start > 0 && RichText.covers(text,kind,start-1,start);
-            typing.put(kind,!active);
-            refreshTools();
-            returnToText();
-            return;
+            // No selection: format the word under the cursor right away so the change is visible at once.
+            int wordStart = start, wordEnd = end;
+            while (wordStart > 0 && Character.isLetterOrDigit(text.charAt(wordStart-1))) wordStart--;
+            while (wordEnd < text.length() && Character.isLetterOrDigit(text.charAt(wordEnd))) wordEnd++;
+            if (wordEnd > wordStart && !kind.equals("link")) { start = wordStart; end = wordEnd; }
+            else {
+                // Empty spot: the style applies to what is typed next.
+                boolean active = typing.containsKey(kind) ? typing.get(kind) :
+                    start > 0 && RichText.covers(text,kind,start-1,start);
+                typing.put(kind,!active);
+                refreshTools();
+                returnToText();
+                return;
+            }
         }
         remember(true);
         boolean remove = RichText.covers(text,kind,start,end) && !kind.equals("link");
         RichText.clear(text,kind,start,end);
         if (!remove) RichText.extend(text,kind,value,start,end,d);
         returnToText();
-        body.setSelection(start,end);
+        body.setSelection(caretStart,caretEnd);
+        body.invalidate();
+        refreshTools();
         queueSave();
     }
     private void link() {
@@ -1270,6 +1402,7 @@ final class EditorPane extends LinearLayout {
 
     private final class BodyEdit extends EditorInput {
         private int tapped = -1;
+        private int tableHit, tableRow, tableLine;
         private RichText.Run link;
         private float downX, downY;
         BodyEdit(Context context) { super(context); }
@@ -1308,10 +1441,17 @@ final class EditorPane extends LinearLayout {
             if (getLayout() == null || body == null) return super.onTouchEvent(event);
             float x = event.getX(), y = event.getY();
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                tapped=-1; link=null; downX=x; downY=y;
+                tapped=-1; link=null; downX=x; downY=y; tableHit=0;
                 int line = getLayout().getLineForVertical((int) (y-getTotalPaddingTop()+getScrollY()));
                 int start = getLayout().getLineStart(line);
                 Editable text=getText();
+                if (!readOnly) {
+                    NoteTable.TableRowSpan[] rows=text.getSpans(start,getLayout().getLineEnd(line),NoteTable.TableRowSpan.class);
+                    if (rows.length>0) {
+                        int found=rows[0].hit(x-getTotalPaddingLeft()+getScrollX(),y-getTotalPaddingTop()+getScrollY());
+                        if (found!=NoteTable.HIT_NONE) { tableHit=found; tableRow=rows[0].row; tableLine=start; return true; }
+                    }
+                }
                 android.text.Layout layout=getLayout();
                 float markerX=(layout.getParagraphDirection(line)>0 ? layout.getLineLeft(line) : layout.getLineRight(line))
                     +getTotalPaddingLeft()-getScrollX();
@@ -1327,8 +1467,14 @@ final class EditorPane extends LinearLayout {
                         if (run.mark.kind.equals("link") && offset < getText().getSpanEnd(run)) { link = run; return true; }
                     }
                 }
-            } else if (tapped >= 0 || link != null) {
+            } else if (tapped >= 0 || link != null || tableHit != 0) {
                 if (event.getActionMasked() == MotionEvent.ACTION_UP && Math.abs(x-downX)+Math.abs(y-downY) < d.dp(18)) {
+                    if (tableHit != 0) {
+                        int hit=tableHit, row=tableRow, at=tableLine;
+                        tableHit=0;
+                        tableTap(at,hit,row);
+                        return true;
+                    }
                     if (tapped >= 0) {
                         int at=tapped;
                         toggleCheck(at);
@@ -1336,7 +1482,7 @@ final class EditorPane extends LinearLayout {
                     tapped=-1; link=null;
                     return true;
                 }
-                if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) { tapped=-1; link=null; }
+                if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) { tapped=-1; link=null; tableHit=0; }
                 return true;
             }
             return super.onTouchEvent(event);

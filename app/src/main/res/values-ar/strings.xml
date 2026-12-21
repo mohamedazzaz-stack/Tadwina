@@ -594,4 +594,10 @@
     <string name="vault_group_delete_detail">"تبقى بيانات هذه المجموعة محفوظة وتظهر ضمن «الكل»."</string>
     <string name="ui_subfolders">"المجلدات الفرعية"</string>
     <string name="ui_folder_actions">"خيارات المجلد"</string>
+    <string name="theme_select">"اختيار السمة"</string>
+    <string name="collections_drag_locked">"الترتيب مقفل"</string>
+    <string name="ui_more_themes">"المزيد من السمات"</string>
+    <string name="adaptive_grid">"شبكة تكيفية – الحجم حسب المحتوى"</string>
+    <string name="ui_show_all_notes">"إظهار كل الملاحظات"</string>
+    <string name="ui_pure_black">"أسود نقي"</string>
 </resources>

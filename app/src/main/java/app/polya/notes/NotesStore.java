@@ -956,7 +956,7 @@ final class NotesStore extends SQLiteOpenHelper {
         zip.closeEntry();
     }
 
-    private static final String[] PORTABLE_SETTINGS={"theme","gallery","sort","haptic","size","homeFoldersExpanded","layout","libraryView","folderView","libraryOrder","folderOrder","tagView","tagOrder"};
+    private static final String[] PORTABLE_SETTINGS={"theme","gallery","sort","haptic","size","homeFoldersExpanded","layout","libraryView","folderView","libraryOrder","folderOrder","tagView","tagOrder","dragReorder","adaptiveGrid","settingsView"};
 
     private void restoreSettings(JSONObject settings,boolean emptyLibrary) throws JSONException {
         if (!emptyLibrary || settings==null) return;

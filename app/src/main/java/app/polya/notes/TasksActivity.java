@@ -133,7 +133,11 @@ public final class TasksActivity extends Activity {
         String today=TasksStore.today();
         List<List<TaskItem>> groups=new ArrayList<>();
         for (int i=0;i<3;i++) groups.add(new ArrayList<>());
-        for (TaskItem item:store.items) groups.get(TasksStore.section(item,today)).add(item);
+        for (TaskItem item:store.items) {
+            groups.get(TasksStore.section(item,today)).add(item);
+            // A repeating task keeps its coming days: it stays in Upcoming even after today's turn is done.
+            if (TaskItem.EVERYDAY.equals(item.scheduleType)) groups.get(TasksStore.UPCOMING_SECTION).add(item);
+        }
         groups.get(TasksStore.TODAY_SECTION).sort((first,second) -> {
             if (first.priority!=second.priority) return Integer.compare(second.priority,first.priority);
             boolean firstTime=!first.dueTime.isEmpty(), secondTime=!second.dueTime.isEmpty();
@@ -142,7 +146,7 @@ public final class TasksActivity extends Activity {
             return byTime!=0 ? byTime : Long.compare(second.createdAt,first.createdAt);
         });
         groups.get(TasksStore.UPCOMING_SECTION).sort((first,second) -> {
-            int byDate=first.targetDate.compareTo(second.targetDate);
+            int byDate=upcomingDate(first).compareTo(upcomingDate(second));
             if (byDate!=0) return byDate;
             int byTime=first.dueTime.compareTo(second.dueTime);
             return byTime!=0 ? byTime : Long.compare(second.createdAt,first.createdAt);
@@ -204,26 +208,33 @@ public final class TasksActivity extends Activity {
         list.addView(body,new LinearLayout.LayoutParams(-1,-2));
     }
 
+    /** Date shown for an upcoming entry: the next occurrence for repeating tasks. */
+    private static String upcomingDate(TaskItem task) {
+        return TaskItem.EVERYDAY.equals(task.scheduleType) ? TasksStore.tomorrow() : task.targetDate;
+    }
+
     private View card(TaskItem task,int section) {
+        boolean occurrence=section==TasksStore.UPCOMING_SECTION && TaskItem.EVERYDAY.equals(task.scheduleType);
         LinearLayout row=d.row();
         row.setPadding(dp(13),dp(11),dp(4),dp(11));
         boolean important=task.priority==TaskItem.HIGH && !task.isCompleted;
         row.setBackground(d.cardBox(d.defaultCard(),16,important ? ModuleUi.coral() : d.cardBorder()));
-        row.setAlpha(task.isCompleted ? .62f : 1f);
+        row.setAlpha(task.isCompleted && !occurrence ? .62f : 1f);
         Check check=new Check(d.context,ModuleUi.teal(d),ModuleUi.coral());
-        check.set(task.isCompleted,false);
+        check.set(task.isCompleted && !occurrence,false);
         row.addView(check,new LinearLayout.LayoutParams(dp(28),dp(28)));
 
         LinearLayout text=d.column();
         text.setPadding(dp(12),0,dp(6),0);
-        TextView title=d.label(task.title,16,task.isCompleted ? d.muted : d.text,Design.MEDIUM);
+        boolean struck=task.isCompleted && !occurrence;
+        TextView title=d.label(task.title,16,struck ? d.muted : d.text,Design.MEDIUM);
         title.setLineSpacing(dp(2),1f);
-        if (task.isCompleted) title.setPaintFlags(title.getPaintFlags()|Paint.STRIKE_THRU_TEXT_FLAG);
+        if (struck) title.setPaintFlags(title.getPaintFlags()|Paint.STRIKE_THRU_TEXT_FLAG);
         text.addView(title,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout badges=d.row();
         boolean any=false;
-        if (section==TasksStore.UPCOMING_SECTION && !task.targetDate.isEmpty()) {
-            badges.addView(badge("calendar",shortDate(task.targetDate),ModuleUi.coral()),badgeParams());
+        if (section==TasksStore.UPCOMING_SECTION && !upcomingDate(task).isEmpty()) {
+            badges.addView(badge("calendar",shortDate(upcomingDate(task)),ModuleUi.coral()),badgeParams());
             any=true;
         }
         if (!task.dueTime.isEmpty()) {
@@ -241,7 +252,8 @@ public final class TasksActivity extends Activity {
         Design.Glyph more=d.button("more",t(R.string.ui_note_actions),d.muted,() -> menu(task));
         more.scale=18;
         row.addView(more,new LinearLayout.LayoutParams(dp(42),dp(44)));
-        row.setOnClickListener(v -> toggle(task,check));
+        // A future occurrence of a repeating task cannot be ticked today; tapping it opens the task menu instead.
+        row.setOnClickListener(v -> { if (occurrence) menu(task); else toggle(task,check); });
         return row;
     }
 

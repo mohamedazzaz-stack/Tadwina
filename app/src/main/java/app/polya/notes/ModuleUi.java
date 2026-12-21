@@ -404,6 +404,10 @@ final class ModuleUi {
     }
 
     static Dialog input(Activity activity,Design d,String title,String hint,String value,Consumer<String> result) {
+        return input(activity,d,title,hint,value,false,result);
+    }
+
+    static Dialog input(Activity activity,Design d,String title,String hint,String value,boolean allowEmpty,Consumer<String> result) {
         Dialog dialog=new Dialog(d.context);
         LinearLayout panel=panel(d);
         TextView head=d.heading(title,20,d.text);
@@ -416,7 +420,7 @@ final class ModuleUi {
         panel.addView(input,new LinearLayout.LayoutParams(-1,-2));
         Runnable done=() -> {
             String text=input.getText().toString().trim();
-            if (text.isEmpty()) return;
+            if (text.isEmpty() && !allowEmpty) return;
             dialog.dismiss();
             result.accept(text);
         };

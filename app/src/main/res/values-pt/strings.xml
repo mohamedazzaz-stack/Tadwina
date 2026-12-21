@@ -198,4 +198,10 @@
     <string name="vault_group_delete_detail">"As credenciais deste grupo são mantidas e continuam disponíveis em «Todas»."</string>
     <string name="ui_subfolders">"Subpastas"</string>
     <string name="ui_folder_actions">"Opções da pasta"</string>
+    <string name="theme_select">"Escolher tema"</string>
+    <string name="collections_drag_locked">"Ordem bloqueada"</string>
+    <string name="ui_more_themes">"Mais temas"</string>
+    <string name="adaptive_grid">"Grade adaptável: tamanho conforme o conteúdo"</string>
+    <string name="ui_show_all_notes">"Mostrar todas as notas"</string>
+    <string name="ui_pure_black">"Preto puro"</string>
 </resources>

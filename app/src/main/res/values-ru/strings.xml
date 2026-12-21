@@ -599,4 +599,10 @@
     <string name="vault_group_delete_detail">"Записи из этой группы сохраняются и остаются доступными в разделе «Все»."</string>
     <string name="ui_subfolders">"Вложенные папки"</string>
     <string name="ui_folder_actions">"Параметры папки"</string>
+    <string name="theme_select">"Выбор темы"</string>
+    <string name="collections_drag_locked">"Сортировка заблокирована"</string>
+    <string name="ui_more_themes">"Другие темы"</string>
+    <string name="adaptive_grid">"Адаптивная сетка — размер по содержимому"</string>
+    <string name="ui_show_all_notes">"Показывать все заметки"</string>
+    <string name="ui_pure_black">"Чисто чёрная"</string>
 </resources>

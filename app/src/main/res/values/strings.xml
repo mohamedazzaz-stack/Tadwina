@@ -601,4 +601,10 @@
     <string name="vault_group_delete_detail">"Credentials in this group are kept and stay available under All."</string>
     <string name="ui_subfolders">"Subfolders"</string>
     <string name="ui_folder_actions">"Folder options"</string>
+    <string name="theme_select">"Select Theme"</string>
+    <string name="collections_drag_locked">"Reordering locked"</string>
+    <string name="ui_more_themes">"More Themes"</string>
+    <string name="adaptive_grid">"Adaptive grid – size fits content"</string>
+    <string name="ui_show_all_notes">"Show All Notes"</string>
+    <string name="ui_pure_black">"Pure Black"</string>
 </resources>

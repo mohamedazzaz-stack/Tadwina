@@ -1,3 +1,23 @@
+# Tadwina 2.4.0
+
+## 2.4.0
+- Settings: compact one-line cards, grid / list switch; More Themes lists only the extra palettes and is translated.
+- German and Italian added (all 587 strings); More Themes and Pure Black translated in every language.
+- Editor: bold / italic / underline / etc. apply to the word at the cursor immediately; divider spans the full note width; the Insert Table button adds a table directly with + buttons for rows and columns, tap a cell to edit it; tables appear as plain text in note lists.
+- Notes: image preview at the top of note tiles; Adaptive grid (size follows content) in Settings > Note view and in the three-dot menu of every notes section.
+- Tasks: repeating tasks stay in Upcoming after today's turn is completed.
+
+# Tadwina 2.3.0
+
+## 2.3.0
+- Folders, subfolders, Pinned, Favorites, Hidden, Archive and tags now use the main-screen design (header, folder strip, three view buttons, note tiles).
+- Add-folder buttons show only the plus icon; the three-dot menu sits in the header next to Settings; the old view button and the "Note view" menu item are removed.
+- Settings: Security section combines App lock and Set password; cards in a two-column grid.
+- All option menus (three-dot, editor Text format / Paragraph style / Add attachment) use a tile grid; Select Theme is a full two-column page.
+- Collections: "Drag to reorder" is now an on/off toggle.
+- Search: back button on the Search screen and the keyboard is closed when opening Settings.
+- Note editor: bottom bar colour follows the selected light theme (dark unchanged); numbered lists keep their numbers after paste; tables are drawn as real tables.
+
 # Tadwina 2.2.0
 
 ## 2.2.0
