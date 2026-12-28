@@ -205,4 +205,20 @@
     <string name="adaptive_grid">"Cuadrícula adaptable: tamaño según el contenido"</string>
     <string name="ui_show_all_notes">"Mostrar todas las notas"</string>
     <string name="ui_pure_black">"Negro puro"</string>
+    <string name="ui_reading_mode">"Modo lectura"</string>
+    <string name="ui_writing_mode">"Modo escritura"</string>
+    <string name="tasks_unfinished">"Sin terminar"</string>
+    <string name="ui_note_mode">"Modo de nota predeterminado"</string>
+    <string name="ui_mode_normal">"Modo normal"</string>
+    <string name="ui_mode_markdown">"Modo Markdown"</string>
+    <string name="ui_switch_to_markdown">"Cambiar a modo Markdown"</string>
+    <string name="ui_switch_to_normal">"Cambiar a modo normal"</string>
+    <string name="ui_import_font">"Importar fuente"</string>
+    <string name="ui_font_imported">"Fuente importada"</string>
+    <string name="ui_font_import_failed">"No es una fuente TTF u OTF válida"</string>
+    <string name="ui_default_font">"Fuente predeterminada"</string>
+    <string name="ui_remove_font">"Quitar esta fuente"</string>
+    <string name="ui_note_font">"Fuente de las notas"</string>
+    <string name="widget_tasks">"Lista de tareas"</string>
+    <string name="widget_tasks_empty">"Todo hecho"</string>
 </resources>

@@ -79,8 +79,9 @@ final class TasksStore {
                 }
             } else if (TaskItem.TOMORROW.equals(item.scheduleType) || TaskItem.DATE.equals(item.scheduleType)) {
                 if (item.targetDate.isEmpty() || item.targetDate.compareTo(today)<=0) {
+                    // The date stays, so a task that was never done is recognised as unfinished later.
                     item.scheduleType=TaskItem.TODAY;
-                    item.targetDate=today;
+                    if (item.targetDate.isEmpty()) item.targetDate=today;
                     changed=true;
                 }
             }
@@ -111,15 +112,17 @@ final class TasksStore {
             if (!temporary.renameTo(file)) throw new IOException("Could not save tasks");
         }
         NotesStore.bumpRevision(context);
+        TasksWidget.refresh(context);
     }
 
-    static final int TODAY_SECTION=0, UPCOMING_SECTION=1, DONE_SECTION=2;
+    static final int TODAY_SECTION=0, UPCOMING_SECTION=1, DONE_SECTION=2, UNFINISHED_SECTION=3;
 
     /** Which of the three page sections a task belongs to. */
     static int section(TaskItem item,String today) {
         if (item.isCompleted) return DONE_SECTION;
         if (TaskItem.EVERYDAY.equals(item.scheduleType)) return TODAY_SECTION;
         if (!item.targetDate.isEmpty() && item.targetDate.compareTo(today)>0) return UPCOMING_SECTION;
+        if (!item.targetDate.isEmpty() && item.targetDate.compareTo(today)<0) return UNFINISHED_SECTION;
         return TODAY_SECTION;
     }
 

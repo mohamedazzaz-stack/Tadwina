@@ -13,6 +13,8 @@ import android.widget.*;
 
 final class Design {
     static final Typeface SANS = Typeface.create("sans-serif", Typeface.NORMAL);
+    /** Font imported by the person for note text; null means the Android default. */
+    static volatile Typeface userFont;
     static final Typeface MEDIUM = Typeface.create(SANS, 530, false);
     static final Typeface DISPLAY = Typeface.create(SANS, 635, false);
     static final android.view.animation.Interpolator EASE =

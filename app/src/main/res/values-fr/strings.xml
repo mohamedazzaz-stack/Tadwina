@@ -204,4 +204,20 @@
     <string name="adaptive_grid">"Grille adaptative : taille selon le contenu"</string>
     <string name="ui_show_all_notes">"Afficher toutes les notes"</string>
     <string name="ui_pure_black">"Noir pur"</string>
+    <string name="ui_reading_mode">"Mode lecture"</string>
+    <string name="ui_writing_mode">"Mode écriture"</string>
+    <string name="tasks_unfinished">"Non terminées"</string>
+    <string name="ui_note_mode">"Mode de note par défaut"</string>
+    <string name="ui_mode_normal">"Mode normal"</string>
+    <string name="ui_mode_markdown">"Mode Markdown"</string>
+    <string name="ui_switch_to_markdown">"Passer au mode Markdown"</string>
+    <string name="ui_switch_to_normal">"Passer au mode normal"</string>
+    <string name="ui_import_font">"Importer une police"</string>
+    <string name="ui_font_imported">"Police importée"</string>
+    <string name="ui_font_import_failed">"Ce n’est pas une police TTF ou OTF valide"</string>
+    <string name="ui_default_font">"Police par défaut"</string>
+    <string name="ui_remove_font">"Supprimer cette police"</string>
+    <string name="ui_note_font">"Police des notes"</string>
+    <string name="widget_tasks">"Liste de tâches"</string>
+    <string name="widget_tasks_empty">"Tout est fait"</string>
 </resources>

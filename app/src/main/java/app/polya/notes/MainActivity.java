@@ -30,7 +30,7 @@ import java.util.function.Consumer;
 import java.util.function.BiConsumer;
 
 public final class MainActivity extends FragmentActivity {
-    static final int PICK_FILE=10, PICK_IMAGE=11, SAVE_BACKUP=12, RESTORE_BACKUP=13, EXPORT=14, SAVE_NOTE=15, BACKUP_TREE=16, RESTORE_TREE=17, IMPORT_NOTES=18, IMPORT_TREE=19;
+    static final int PICK_FILE=10, PICK_IMAGE=11, SAVE_BACKUP=12, RESTORE_BACKUP=13, EXPORT=14, SAVE_NOTE=15, BACKUP_TREE=16, RESTORE_TREE=17, IMPORT_NOTES=18, IMPORT_TREE=19, IMPORT_FONT=20;
 
     private static final android.view.animation.Interpolator PANEL_ENTER=new android.view.animation.PathInterpolator(.22f,.12f,.26f,1f);
     private static final android.view.animation.Interpolator PANEL_EXIT=new android.view.animation.PathInterpolator(.28f,.08f,.57f,.82f);
@@ -227,6 +227,7 @@ public final class MainActivity extends FragmentActivity {
             theme = store.option("theme","system");
             showAll="true".equals(store.option("showAll","false"));
             adaptiveGrid="true".equals(store.option("adaptiveGrid","false"));
+            loadUserFont();
         motion=Boolean.parseBoolean(store.option("interfaceMotion","true"));
         String viewMode=store.option("gallery","false");
         gallery=!"false".equals(viewMode);
@@ -843,18 +844,21 @@ public final class MainActivity extends FragmentActivity {
             TextView empty=d.label(t(R.string.ui_no_notes_yet),16,d.muted,Design.MEDIUM); empty.setGravity(Gravity.CENTER); empty.setPadding(0,dp(65),0,dp(65)); body.addView(empty,lp(-1,-2));
         } else {
             int columns=gallery && !largeGallery ? 2 : 1;
-            if (columns==2 && adaptiveGrid) {
+            if (columns==2) {
                 // Adaptive grid: two columns, every note as tall as its content, each note placed in the shorter column.
                 LinearLayout masonry=d.row(); masonry.setGravity(Gravity.TOP); masonry.setClipChildren(false);
-                LinearLayout[] stacks={d.column(),d.column()};
-                int[] heights={0,0};
+                int count=Math.max(2,Math.min(4,getResources().getConfiguration().screenWidthDp/180));
+                LinearLayout[] stacks=new LinearLayout[count];
+                int[] heights=new int[count];
+                for (int c=0;c<count;c++) stacks[c]=d.column();
                 for (int i=0;i<items.size();i++) {
-                    int target=heights[0]<=heights[1] ? 0 : 1;
+                    int target=0;
+                    for (int c=1;c<count;c++) if (heights[c]<heights[target]) target=c;
                     LinearLayout.LayoutParams tp=lp(-1,-2); tp.setMargins(0,dp(3),0,dp(7));
                     stacks[target].addView(homeNoteTile(items.get(i),i),tp);
                     heights[target]+=tileWeight(items.get(i));
                 }
-                for (int c=0;c<2;c++) {
+                for (int c=0;c<stacks.length;c++) {
                     LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,-2,1);
                     cp.setMargins(dp(3),0,dp(3),0);
                     masonry.addView(stacks[c],cp);
@@ -893,15 +897,28 @@ public final class MainActivity extends FragmentActivity {
     private View homeNoteTile(NotesStore.Note n,int index) {
         int fill=d.cardFill(n), ink=d.inkOn(fill), dim=d.mutedOn(fill);
         LinearLayout card=d.column(); card.setPadding(dp(15),dp(14),dp(14),dp(13));
-        boolean list=!gallery, large=gallery && largeGallery, adaptive=adaptiveGrid && gallery && !largeGallery;
+        boolean list=!gallery, large=gallery && largeGallery, adaptive=gallery && !largeGallery;
         card.setBackground(d.cardBox(fill,17,d.cardBorder())); if(!list && !adaptive) card.setMinimumHeight(dp(190));
         NotesStore.Attachment preview=previewImage(n);
-        if (preview!=null) {
-            // Image preview at the top of the note item.
+        LinearLayout content=card;
+        if (preview!=null && list) {
+            // List mode: a small thumbnail beside the text keeps the list compact.
+            LinearLayout split=d.row(); split.setGravity(Gravity.TOP);
+            ImageView thumb=new ImageView(this); thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.setBackground(d.shape(d.inset,12,0)); thumb.setClipToOutline(true);
+            thumb.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams thumbParams=lp(dp(76),dp(76)); thumbParams.setMarginEnd(dp(12));
+            split.addView(thumb,thumbParams);
+            loadImage(preview,thumb,240);
+            content=d.column();
+            split.addView(content,new LinearLayout.LayoutParams(0,-2,1));
+            card.addView(split,lp(-1,-2));
+        } else if (preview!=null) {
+            // Grid and gallery: the image sits on top of the note item.
             ImageView image=new ImageView(this); image.setScaleType(ImageView.ScaleType.CENTER_CROP);
             image.setBackground(d.shape(d.inset,12,0)); image.setClipToOutline(true);
             image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            LinearLayout.LayoutParams pp=lp(-1,dp(large ? 180 : list ? 140 : 108)); pp.bottomMargin=dp(10); card.addView(image,pp);
+            LinearLayout.LayoutParams pp=lp(-1,dp(large ? 180 : 108)); pp.bottomMargin=dp(10); card.addView(image,pp);
             loadImage(preview,image,720);
         }
         LinearLayout top=d.row(); top.setGravity(Gravity.TOP);
@@ -910,11 +927,13 @@ public final class MainActivity extends FragmentActivity {
         if(n.important) { Design.Glyph flag=new Design.Glyph(this,"flag",brandCoral()); flag.scale=16; flag.setContentDescription(t(R.string.important_title)); top.addView(flag,lp(dp(24),dp(25))); }
         if(n.pinned) { Design.Glyph pin=new Design.Glyph(this,"pin",ink); pin.scale=16; pin.setContentDescription(t(R.string.ui_pinned)); top.addView(pin,lp(dp(24),dp(25))); }
         Design.Glyph more=d.button("more",t(R.string.ui_note_actions),dim,()->noteActions(n)); more.scale=16; top.addView(more,lp(dp(25),dp(25)));
-        card.addView(top,lp(-1,-2));
-        TextView excerpt=d.label(snippet(n),14,ink,Design.SANS); excerpt.setLineSpacing(dp(3),1.06f); excerpt.setMaxLines(list ? 2 : large ? 8 : adaptive ? 10 : 4); excerpt.setEllipsize(TextUtils.TruncateAt.END);
+        content.addView(top,lp(-1,-2));
+        TextView excerpt=d.label("",14,ink,Design.SANS);
+        excerpt.setText(n.protectedNote() || n.locked() ? snippet(n) : RichText.tile(n,d,700));
+        excerpt.setLineSpacing(dp(3),1.06f); excerpt.setMaxLines(list ? 2 : large ? 8 : adaptive ? 10 : 4); excerpt.setEllipsize(TextUtils.TruncateAt.END);
         boolean flexible=!list && !adaptive;
-        LinearLayout.LayoutParams ep=lp(-1,flexible ? 0 : -2); if(flexible) ep.weight=1; ep.topMargin=dp(list ? 4 : 10); card.addView(excerpt,ep);
-        TextView date=d.label("◷  "+shortDate(n.modified),11.5f,dim,Design.SANS); date.setPadding(0,dp(9),0,0); card.addView(date,lp(-1,-2));
+        LinearLayout.LayoutParams ep=lp(-1,flexible ? 0 : -2); if(flexible) ep.weight=1; ep.topMargin=dp(list ? 4 : 10); content.addView(excerpt,ep);
+        TextView date=d.label("◷  "+shortDate(n.modified),11.5f,dim,Design.SANS); date.setPadding(0,dp(9),0,0); content.addView(date,lp(-1,-2));
         card.setOnClickListener(v->{saveListPosition();open(n,false,"");}); onLongPress(card,v->{noteActions(n);return true;}); return card;
     }
 
@@ -1211,6 +1230,53 @@ public final class MainActivity extends FragmentActivity {
         final String name;
         final int count;
         FolderTile(String name,int count) { this.name=name; this.count=count; }
+    }
+
+    /** A folder that was deleted: shown in Trash as one item that restores or deletes the folder with its notes. */
+    private static final class TrashFolder {
+        final String id, name;
+        final int count;
+        TrashFolder(String id,String name,int count) { this.id=id; this.name=name; this.count=count; }
+    }
+
+    private List<TrashFolder> trashFolderRows() {
+        ArrayList<TrashFolder> out=new ArrayList<>();
+        org.json.JSONObject records=store.trashedFolders(System.currentTimeMillis());
+        for (Iterator<String> keys=records.keys();keys.hasNext();) {
+            String id=keys.next();
+            org.json.JSONObject record=records.optJSONObject(id);
+            if (record==null) continue;
+            int count=0;
+            for (NotesStore.Note n:notes) if (n.state==NotesStore.TRASH && id.equals(n.trashFolderId)) count++;
+            out.add(new TrashFolder(id,record.optString("name"),count));
+        }
+        out.sort((first,second) -> first.name.compareToIgnoreCase(second.name));
+        return out;
+    }
+
+    private void restoreTrashedFolder(TrashFolder folder) {
+        try {
+            List<NotesStore.Note> restored=store.restoreTrashedFolder(folder.id,System.currentTimeMillis());
+            restored.forEach(this::replaceRow);
+            folders=store.names("folders");
+            selecting=false;
+            selected.clear();
+            showHome(true);
+            message(t(R.string.ui_restored));
+        } catch (RuntimeException error) { failure(t(R.string.ui_couldn_t_restore_the_notes),error); }
+    }
+
+    private void deleteTrashedFolder(TrashFolder folder) {
+        ArrayList<NotesStore.Note> inside=new ArrayList<>();
+        for (NotesStore.Note n:notes) if (n.state==NotesStore.TRASH && folder.id.equals(n.trashFolderId)) inside.add(n);
+        confirm(t(R.string.ui_delete_permanently),noteCount(inside.size())+"\n"+t(R.string.ui_deleted_notes_and_attachments_can_t),t(R.string.ui_delete),() -> {
+            store.forgetTrashedFolders(Collections.singleton(folder.id));
+            if (inside.isEmpty()) { showHome(true); return; }
+            if (inside.stream().anyMatch(NotesStore.Note::protectedNote))
+                authorize(t(R.string.ui_delete_permanently),t(R.string.ui_confirm_your_shared_notes_password),
+                    t(R.string.ui_delete),key -> removeNotes(inside,key.clone()));
+            else removeNotes(inside,null);
+        });
     }
 
     private static final class FolderRow {
@@ -1653,6 +1719,7 @@ public final class MainActivity extends FragmentActivity {
                     }
                 }
             }
+            if (section.equals("trash") && tab.equals("notes") && !selecting) rows.addAll(trashFolderRows());
             if (showSubfolders()) {
                 rows.add(SUBFOLDER_HEADER);
                 List<String> kidPaths=FolderPaths.children(folders,filter);
@@ -1682,9 +1749,10 @@ public final class MainActivity extends FragmentActivity {
         @Override public int getCount() { return rows.size(); }
         @Override public Object getItem(int i) { return rows.get(i); }
         @Override public long getItemId(int i) { return i; }
-        @Override public int getViewTypeCount() { return 6; }
+        @Override public int getViewTypeCount() { return 7; }
         @Override public int getItemViewType(int i) {
             Object item=getItem(i);
+            if (item instanceof TrashFolder) return 6;
             if (item==SUBFOLDER_HEADER) return 5;
             if (item==FOLDER_HEADER) return 3;
             if (item instanceof FolderRow) return 4;
@@ -1693,6 +1761,36 @@ public final class MainActivity extends FragmentActivity {
         @Override public boolean isEnabled(int i) { return false; }
         @Override public View getView(int i,View old,ViewGroup parent) {
             Object item=getItem(i);
+            if (item instanceof TrashFolder) {
+                TrashFolder trashed=(TrashFolder)item;
+                LinearLayout holder=d.column();
+                holder.setPadding(0,dp(3),0,dp(5));
+                LinearLayout card=d.row();
+                card.setGravity(Gravity.CENTER_VERTICAL);
+                card.setPadding(dp(12),dp(10),dp(8),dp(10));
+                card.setBackground(d.cardBox(d.defaultCard(),16,d.cardBorder()));
+                Design.Glyph glyph=new Design.Glyph(MainActivity.this,"folder",Color.WHITE);
+                glyph.scale=22;
+                glyph.setBackground(d.shape(0xffe5533d,12,0));
+                card.addView(glyph,lp(dp(40),dp(40)));
+                LinearLayout text=d.column();
+                text.setPadding(dp(11),0,dp(6),0);
+                TextView name=d.label(trashed.name,15,d.text,Design.MEDIUM);
+                name.setMaxLines(2);
+                name.setEllipsize(TextUtils.TruncateAt.END);
+                text.addView(name,lp(-1,-2));
+                text.addView(d.label(noteCount(trashed.count),12.5f,d.muted,Design.SANS),lp(-1,-2));
+                card.addView(text,new LinearLayout.LayoutParams(0,-2,1));
+                TextView restoreAction=d.action(t(R.string.ui_restore),() -> restoreTrashedFolder(trashed));
+                TextView deleteAction=d.action(t(R.string.ui_delete),() -> deleteTrashedFolder(trashed));
+                deleteAction.setTextColor(d.danger);
+                LinearLayout actions=d.column();
+                actions.addView(restoreAction);
+                actions.addView(deleteAction);
+                card.addView(actions,lp(-2,-2));
+                holder.addView(card,lp(-1,-2));
+                return holder;
+            }
             if (item==SUBFOLDER_HEADER) {
                 LinearLayout line=d.row();
                 line.setGravity(Gravity.CENTER_VERTICAL);
@@ -2170,9 +2268,9 @@ public final class MainActivity extends FragmentActivity {
         LinearLayout text=d.column();
         text.setGravity(Gravity.CENTER_VERTICAL);
         TextView name=d.label(title,14,d.text,Design.MEDIUM);
-        name.setMaxLines(1);
+        name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
-        name.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        name.setAutoSizeTextTypeUniformWithConfiguration(9,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         TextView sub=d.label(subtitle,12,d.muted,Design.SANS);
         sub.setMaxLines(1);
         sub.setEllipsize(TextUtils.TruncateAt.END);
@@ -2217,7 +2315,7 @@ public final class MainActivity extends FragmentActivity {
         ArrayList<String> sorted=new ArrayList<>();
         for (String key:savedOrder(orderKey)) for (String candidate:keys) if (candidate.equals(key) && !sorted.contains(candidate)) sorted.add(candidate);
         for (String candidate:keys) if (!sorted.contains(candidate)) sorted.add(candidate);
-        ReorderGrid cards=new ReorderGrid(this,grid ? 2 : 1,dp(grid ? 54 : 50),dp(8));
+        ReorderGrid cards=new ReorderGrid(this,grid ? 2 : 1,dp(grid ? 62 : 54),dp(8));
         for (int i=0;i<sorted.size();i++) cards.addView(factory.make(sorted.get(i),i,cards));
         cards.setListener(order -> saveOrder(orderKey,order));
         content.addView(cards,lp(-1,-2));
@@ -2282,7 +2380,7 @@ public final class MainActivity extends FragmentActivity {
         ArrayList<LibraryEntry> ordered=new ArrayList<>();
         for (String key:savedOrder("libraryOrder")) for (LibraryEntry entry:all) if (entry.key.equals(key) && !ordered.contains(entry)) ordered.add(entry);
         for (LibraryEntry entry:all) if (!ordered.contains(entry)) ordered.add(entry);
-        ReorderGrid libraryGridView=new ReorderGrid(this,libraryGrid ? 2 : 1,dp(libraryGrid ? 54 : 50),dp(8));
+        ReorderGrid libraryGridView=new ReorderGrid(this,libraryGrid ? 2 : 1,dp(libraryGrid ? 62 : 54),dp(8));
         for (LibraryEntry entry:ordered)
             libraryGridView.addView(moduleCard(entry.key,entry.glyph,entry.title,entry.count,entry.color,libraryGridView,entry.action,null));
         libraryGridView.setListener(keys -> saveOrder("libraryOrder",keys));
@@ -2556,6 +2654,7 @@ public final class MainActivity extends FragmentActivity {
         saveListPosition();
         NotesStore.Note draft=new NotesStore.Note();
         draft.newDraft=true;
+        draft.markdown="true".equals(store.option("markdownDefault","false"));
         if (section.equals("folder")) draft.folder=filter;
         if (section.equals("tag")) { draft.inheritedTag=filter; draft.tags.add(filter); }
         open(draft,true);
@@ -3495,6 +3594,8 @@ public final class MainActivity extends FragmentActivity {
         actions.add(item("pin",n.pinned ? t(R.string.ui_unpin) : t(R.string.ui_pin),() -> mutate(Collections.singletonList(n),a -> a.pinned=!a.pinned)));
         actions.add(item("star",n.favorite ? t(R.string.ui_remove_from_favorites) : t(R.string.ui_add_to_favorites),() -> mutate(Collections.singletonList(n),a -> a.favorite=!a.favorite)));
         actions.add(item("flag",t(n.important ? R.string.important_remove : R.string.important_mark),() -> toggleImportant(n)));
+        if (editor!=null && editor.note==n && !n.protectedNote())
+            actions.add(item("code",t(n.markdown ? R.string.ui_switch_to_normal : R.string.ui_switch_to_markdown),() -> editor.toggleMarkdown()));
         if (NoteNotifications.canPin(n) && persisted.contains(n.id))
             actions.add(item("shade",t(NoteNotifications.isPinned(this,n.id) ? R.string.pinned_remove_action : R.string.pinned_add_action),() -> toggleNotificationPin(n)));
         if (editor==null) actions.add(item("bell",t(R.string.ui_remind_me),() -> handler.post(() -> reminderSheet(n))));
@@ -3733,7 +3834,6 @@ public final class MainActivity extends FragmentActivity {
         }
         options.add(item("list",t(R.string.ui_sort),this::sorting));
         options.add(item("box",t(R.string.ui_select_notes),this::startSelection));
-        options.add(editorChoice("grid",t(R.string.adaptive_grid),adaptiveGrid,() -> change("adaptiveGrid",String.valueOf(!adaptiveGrid))));
         options.add(editorChoice("note",t(R.string.ui_show_all_notes),showAll,() -> change("showAll",String.valueOf(!showAll))));
         sheet(t(R.string.ui_note_list),options.toArray(new Item[0]));
     }
@@ -3836,6 +3936,7 @@ public final class MainActivity extends FragmentActivity {
             for (NotesStore.Note note:targets) ids.add(note.id);
             List<NotesStore.Note> restored=store.restoreTrash(ids,System.currentTimeMillis());
             if (restored.isEmpty()) return;
+            folders=store.names("folders");
             restored.forEach(this::replaceRow);
             selecting=false;
             selected.clear();
@@ -3866,6 +3967,7 @@ public final class MainActivity extends FragmentActivity {
     private void deleteForever(List<NotesStore.Note> targets,boolean allTrash) {
         confirm(allTrash ? t(R.string.ui_empty_trash_2) : targets.size()==1 ? t(R.string.ui_delete_this_note_permanently) : t(R.string.ui_delete_selected_notes_permanently),
             (allTrash ? noteCount(targets.size())+t(R.string.ui_in_trash) : "")+t(R.string.ui_deleted_notes_and_attachments_can_t),t(R.string.ui_delete),() -> {
+                if (allTrash) store.clearTrashedFolders();
                 if (targets.stream().anyMatch(NotesStore.Note::protectedNote))
                     authorize(t(R.string.ui_delete_permanently),t(R.string.ui_confirm_your_shared_notes_password),
                         t(R.string.ui_delete),key -> removeNotes(targets,key.clone()));
@@ -3959,6 +4061,12 @@ public final class MainActivity extends FragmentActivity {
             setting(security,"fingerprint",0xff9099ae,t(R.string.ui_biometrics),t(status),this::settingsBiometric);
         }
         LinearLayout editing=settingGrid(content,t(R.string.ui_editor));
+        boolean markdownDefault="true".equals(store.option("markdownDefault","false"));
+        setting(editing,"code",0xff56a6a0,t(R.string.ui_note_mode),t(markdownDefault ? R.string.ui_mode_markdown : R.string.ui_mode_normal),() ->
+            sheet(t(R.string.ui_note_mode),choice(t(R.string.ui_mode_normal),!markdownDefault,() -> change("markdownDefault","false")),
+                choice(t(R.string.ui_mode_markdown),markdownDefault,() -> change("markdownDefault","true"))));
+        String fontName=store.option("editorFont","");
+        setting(editing,"text",0xff9b7bd4,t(R.string.ui_note_font),fontName.isEmpty() ? t(R.string.ui_default_font) : fontName.replaceFirst("\\.[^.]+$",""),this::chooseFont);
         setting(editing,"text",0xff7b9ed4,t(R.string.ui_text_size),size+" sp",() -> sheet(t(R.string.ui_text_size),choice(t(R.string.ui_compact_16_sp),size==16,() -> change("size","16")),
             choice(t(R.string.ui_default_18_sp),size==18,() -> change("size","18")),choice(t(R.string.ui_large_21_sp),size==21,() -> change("size","21")),
             choice(t(R.string.ui_extra_large_24_sp),size==24,() -> change("size","24"))));
@@ -4028,8 +4136,7 @@ public final class MainActivity extends FragmentActivity {
     private void chooseViewMode() {
         sheet(t(R.string.ui_note_view),choice(t(R.string.ui_list),!gallery,() -> change("gallery","false")),
             choice(t(R.string.ui_grid),gallery && !previewGallery && !largeGallery,() -> change("gallery","true")),
-            choice(t(R.string.ui_gallery),largeGallery,() -> change("gallery","large")),
-            editorChoice("grid",t(R.string.adaptive_grid),adaptiveGrid,() -> change("adaptiveGrid",Boolean.toString(!adaptiveGrid))));
+            choice(t(R.string.ui_gallery),largeGallery,() -> change("gallery","large")));
     }
     private String versionName() {
         try { return getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
@@ -4448,24 +4555,26 @@ public final class MainActivity extends FragmentActivity {
         row.addView(next,lp(dp(22),dp(33)));
         content.addView(row,lp(-1,-2));
     }
+    private LinearLayout settingSurface(LinearLayout parent) {
+
+        LinearLayout card=d.column();
+
+        card.setBackground(d.shape(d.panel,18,0));
+
+        LinearLayout.LayoutParams params=lp(-1,-2);
+
+        params.bottomMargin=dp(12);
+
+        parent.addView(card,params);
+
+        return card;
+
+    }
     private void addSettingDivider(LinearLayout content) {
         if (content.getChildCount()==0 || isGrid(content)) return;
         LinearLayout.LayoutParams inset=lp(-1,1);
         inset.setMargins(dp(15),0,dp(15),0);
         content.addView(d.rule(),inset);
-    }
-    private void setting(LinearLayout content,String icon,int tint,String label,String value,Runnable action) {
-        addSettingDivider(content);
-        LinearLayout row=menuRow("",label,value,d.text,action);
-        row.setMinimumHeight(dp(56));
-        row.setPadding(dp(15),dp(6),dp(9),dp(6));
-        LinearLayout.LayoutParams badge=lp(dp(27),dp(27));
-        badge.rightMargin=dp(3);
-        row.addView(d.settingIcon(icon,tint),0,badge);
-        Design.Glyph next=new Design.Glyph(this,"next",d.muted);
-        next.scale=15;
-        row.addView(next,lp(dp(22),dp(33)));
-        content.addView(row,lp(-1,-2));
     }
     private void themeList() { openScreen("themes"); }
 
@@ -4583,6 +4692,7 @@ public final class MainActivity extends FragmentActivity {
             case "sort": sort=value; resetList(); break;
             case "showAll": showAll=Boolean.parseBoolean(value); resetList(); break;
             case "adaptiveGrid": adaptiveGrid=Boolean.parseBoolean(value); resetList(); break;
+            case "editorFont": loadUserFont(); break;
             case "gallery": gallery=!"false".equals(value); previewGallery=false; largeGallery="large".equals(value); resetList(); break;
             case "haptic": vibrate=Boolean.parseBoolean(value); return;
             case "size": size=Integer.parseInt(value); break;
@@ -5288,6 +5398,85 @@ public final class MainActivity extends FragmentActivity {
         try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(valid))); }
         catch (ActivityNotFoundException e) { message(t(R.string.ui_no_app_can_open_this_link)); }
     }
+    // ---- Custom fonts ----
+    private File fontsDirectory() {
+        File directory=new File(getFilesDir(),"fonts");
+        if (!directory.isDirectory()) directory.mkdirs();
+        return directory;
+    }
+
+    private List<String> importedFonts() {
+        ArrayList<String> names=new ArrayList<>();
+        File[] files=fontsDirectory().listFiles();
+        if (files!=null) for (File file:files) if (file.isFile()) names.add(file.getName());
+        Collections.sort(names,String.CASE_INSENSITIVE_ORDER);
+        return names;
+    }
+
+    /** Loads the chosen font; a broken file never stops the app, it just falls back to the default font. */
+    private void loadUserFont() {
+        String name=store==null ? "" : store.option("editorFont","");
+        Typeface loaded=null;
+        if (!name.isEmpty() && !name.contains("/")) {
+            File file=new File(fontsDirectory(),name);
+            if (file.isFile()) {
+                try { loaded=Typeface.createFromFile(file); }
+                catch (RuntimeException broken) { loaded=null; }
+            }
+        }
+        Design.userFont=loaded;
+    }
+
+    private void importFont(Uri uri) {
+        background(t(R.string.ui_import_font),() -> {
+            String name="font";
+            try (Cursor cursor=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) {
+                if (cursor!=null && cursor.moveToFirst() && cursor.getString(0)!=null) name=cursor.getString(0);
+            }
+            String lower=name.toLowerCase(Locale.ROOT);
+            if (!lower.endsWith(".ttf") && !lower.endsWith(".otf")) throw new IOException("Unsupported font type");
+            String safe=name.replaceAll("[^A-Za-z0-9._ -]","_");
+            File target=new File(fontsDirectory(),safe);
+            File temporary=new File(fontsDirectory(),safe+".part");
+            try (InputStream in=getContentResolver().openInputStream(uri); OutputStream out=new FileOutputStream(temporary)) {
+                if (in==null) throw new IOException("No input");
+                byte[] buffer=new byte[16384];
+                long total=0;
+                for (int read; (read=in.read(buffer))!=-1;) {
+                    total+=read;
+                    if (total>25L*1024*1024) throw new IOException("Font too large");
+                    out.write(buffer,0,read);
+                }
+            }
+            try { Typeface.createFromFile(temporary); }
+            catch (RuntimeException broken) { temporary.delete(); throw new IOException("Invalid font file",broken); }
+            if (target.exists()) target.delete();
+            if (!temporary.renameTo(target)) throw new IOException("Could not save the font");
+            return safe;
+        },result -> {
+            message(t(R.string.ui_font_imported));
+            change("editorFont",(String)result);
+        },issue -> message(t(R.string.ui_font_import_failed)));
+    }
+
+    private void chooseFont() {
+        ArrayList<Item> items=new ArrayList<>();
+        String current=store.option("editorFont","");
+        items.add(choice(t(R.string.ui_default_font),current.isEmpty(),() -> change("editorFont","")));
+        for (String name:importedFonts()) {
+            String label=name.replaceFirst("\\.[^.]+$","");
+            items.add(choice(label,name.equals(current),() -> change("editorFont",name)));
+        }
+        items.add(item("plus",t(R.string.ui_import_font),() -> document(IMPORT_FONT,"*/*",null)));
+        if (!current.isEmpty())
+            items.add(item("trash",t(R.string.ui_remove_font),() -> {
+                File file=new File(fontsDirectory(),current);
+                file.delete();
+                change("editorFont","");
+            }));
+        sheet(t(R.string.ui_note_font),items.toArray(new Item[0]));
+    }
+
     private boolean document(int request,String mime,String filename) {
         Intent picker=new Intent(filename==null ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT);
         picker.addCategory(Intent.CATEGORY_OPENABLE);
@@ -5357,6 +5546,10 @@ public final class MainActivity extends FragmentActivity {
         if (request==IMPORT_TREE) {
             if (result==RESULT_OK && data!=null && data.getData()!=null)
                 importNotes(Collections.singletonList(data.getData()),true);
+            return;
+        }
+        if (request==IMPORT_FONT) {
+            if (result==RESULT_OK && data!=null && data.getData()!=null) importFont(data.getData());
             return;
         }
         if (request==IMPORT_NOTES) {

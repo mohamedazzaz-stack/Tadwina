@@ -94,6 +94,30 @@ final class NoteTable {
         return out.toString();
     }
 
+    /** For note lists: turns table rows into plain "a   b" lines and drops the Markdown separator rows. */
+    static void flatten(android.text.SpannableStringBuilder text) {
+        for (int end=text.length();end>=0;) {
+            String all=text.toString();
+            int start=lineStartOf(all,end);
+            int stop=lineEndOf(all,end);
+            String line=all.substring(start,stop);
+            if (isRow(line)) {
+                if (isSeparator(line)) text.delete(start,Math.min(text.length(),stop+1));
+                else {
+                    StringBuilder joined=new StringBuilder();
+                    for (String cell:parse(line).get(0)) {
+                        if (cell.isEmpty()) continue;
+                        if (joined.length()>0) joined.append("   ");
+                        joined.append(cell);
+                    }
+                    text.replace(start,stop,joined);
+                }
+            }
+            if (start==0) break;
+            end=start-1;
+        }
+    }
+
     static List<List<String>> withRow(List<List<String>> cells) {
         List<List<String>> result=new ArrayList<>();
         for (List<String> row:cells) result.add(new ArrayList<>(row));
@@ -128,11 +152,12 @@ final class NoteTable {
 
     /** Draws pipe rows as a real table inside the note without changing the stored text. */
     static void decorate(Spannable text,Design d,int start,int end) {
+        // Long notes: do not copy or scan the whole text unless the edited part can contain a table.
+        int low=Math.max(0,Math.min(start,end)-1), high=Math.min(text.length(),Math.max(start,end)+1);
+        boolean relevant=text.getSpans(low,high,TableRowSpan.class).length>0;
+        for (int i=low;i<high && !relevant;i++) if (text.charAt(i)=='|') relevant=true;
+        if (!relevant) return;
         String all=text.toString();
-        if (all.indexOf('|')<0) {
-            for (TableRowSpan old:text.getSpans(0,text.length(),TableRowSpan.class)) text.removeSpan(old);
-            return;
-        }
         int from=lineStartOf(all,Math.min(start,all.length()));
         int to=lineEndOf(all,Math.min(Math.max(start,end),all.length()));
         while (from>0) {
@@ -173,7 +198,9 @@ final class NoteTable {
             boolean separator=isSeparator(all.substring(line[0],line[1]));
             if (line[1]>line[0]) {
                 boolean last=!separator && ordinal==rows.size()-1;
-                text.setSpan(new TableRowSpan(model,separator ? -1 : ordinal,last),line[0],line[1],Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                boolean separatorBelow=!separator && ordinal==0 && block.indexOf(line)+1<block.size()
+                    && isSeparator(all.substring(block.get(block.indexOf(line)+1)[0],block.get(block.indexOf(line)+1)[1]));
+                text.setSpan(new TableRowSpan(model,separator ? -1 : ordinal,last,separatorBelow),line[0],line[1],Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
             if (!separator) ordinal++;
         }
@@ -234,8 +261,9 @@ final class NoteTable {
         // Where the row was drawn last (layout coordinates), used to turn taps into actions.
         private float drawnX, drawnTop, drawnRowBottom, drawnBottom;
         private boolean drawn;
+        private final boolean hasSeparatorBelow;
 
-        TableRowSpan(Model model,int row,boolean last) { this.model=model; this.row=row; this.last=last; }
+        TableRowSpan(Model model,int row,boolean last,boolean separatorBelow) { this.model=model; this.row=row; this.last=last; this.hasSeparatorBelow=separatorBelow; }
 
         private int rowExtra() { return last ? 2*model.radius+2*model.gap : 0; }
 
@@ -256,8 +284,23 @@ final class NoteTable {
         }
 
         @Override public void draw(Canvas canvas,CharSequence text,int start,int end,float x,int top,int y,int bottom,Paint paint) {
-            if (row<0) return;
             model.measure(paint);
+            if (row<0) {
+                // The hidden separator line sits between the header and the first row. Paint it as part of the header
+                // so there is no gap: same shading, same column lines.
+                float right=x+model.total;
+                line.setStyle(Paint.Style.STROKE);
+                line.setStrokeWidth(model.stroke);
+                line.setColor(model.border);
+                fill.setStyle(Paint.Style.FILL);
+                fill.setColor(model.header);
+                canvas.drawRect(x,top,right,bottom,fill);
+                float cursor=x;
+                for (int c=0;c<model.widths.length;c++) { canvas.drawLine(cursor,top,cursor,bottom,line); cursor+=model.widths[c]; }
+                canvas.drawLine(right,top,right,bottom,line);
+                canvas.drawLine(x,bottom,right,bottom,line);
+                return;
+            }
             float rowBottom=bottom-rowExtra();
             drawn=true; drawnX=x; drawnTop=top; drawnRowBottom=rowBottom; drawnBottom=bottom;
             float right=x+model.total;
@@ -266,7 +309,7 @@ final class NoteTable {
             line.setColor(model.border);
             fill.setStyle(Paint.Style.FILL);
             if (row==0) { fill.setColor(model.header); canvas.drawRect(x,top,right,rowBottom,fill); canvas.drawLine(x,top,right,top,line); }
-            canvas.drawLine(x,rowBottom,right,rowBottom,line);
+            if (row!=0 || !hasSeparatorBelow) canvas.drawLine(x,rowBottom,right,rowBottom,line);
             ink.set(paint);
             ink.setColor(model.ink);
             ink.setTypeface(row==0 ? Typeface.create(paint.getTypeface(),Typeface.BOLD) : paint.getTypeface());

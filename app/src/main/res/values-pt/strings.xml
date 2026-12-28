@@ -204,4 +204,20 @@
     <string name="adaptive_grid">"Grade adaptável: tamanho conforme o conteúdo"</string>
     <string name="ui_show_all_notes">"Mostrar todas as notas"</string>
     <string name="ui_pure_black">"Preto puro"</string>
+    <string name="ui_reading_mode">"Modo leitura"</string>
+    <string name="ui_writing_mode">"Modo escrita"</string>
+    <string name="tasks_unfinished">"Não concluídas"</string>
+    <string name="ui_note_mode">"Modo de nota padrão"</string>
+    <string name="ui_mode_normal">"Modo normal"</string>
+    <string name="ui_mode_markdown">"Modo Markdown"</string>
+    <string name="ui_switch_to_markdown">"Mudar para o modo Markdown"</string>
+    <string name="ui_switch_to_normal">"Mudar para o modo normal"</string>
+    <string name="ui_import_font">"Importar fonte"</string>
+    <string name="ui_font_imported">"Fonte importada"</string>
+    <string name="ui_font_import_failed">"Essa não é uma fonte TTF ou OTF válida"</string>
+    <string name="ui_default_font">"Fonte padrão"</string>
+    <string name="ui_remove_font">"Remover esta fonte"</string>
+    <string name="ui_note_font">"Fonte das notas"</string>
+    <string name="widget_tasks">"Lista de tarefas"</string>
+    <string name="widget_tasks_empty">"Tudo feito"</string>
 </resources>

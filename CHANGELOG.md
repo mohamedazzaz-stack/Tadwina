@@ -1,3 +1,17 @@
+# Tadwina 2.5.0
+
+## 2.5.0
+- Editor: reading / writing mode button (reading hides the bottom toolbar); orange dots removed from the toolbar; first tap no longer jumps to the end of the note; long notes decorate tables only where needed.
+- Markdown mode: per note (three-dot menu) and as the default in Settings; live Markdown styling, Markdown-aware tools, tables, dividers; converts without losing content; rendered in note lists and exported as written.
+- Notes lists: tiles show the same formatting as the editor, tables flattened inside the card, image thumbnail beside the text in List mode.
+- Tables: no gap under the header row.
+- Grid is adaptive by default (columns follow the screen width); the separate Adaptive Grid option is gone.
+- Tasks: new Unfinished section; repeating tasks stay in Upcoming.
+- Trash: a deleted folder is shown in Trash and restores together with its notes.
+- Custom fonts (TTF / OTF) can be imported and chosen in Settings > Editor.
+- To-Do widget for the home screen with tick-off and two-way sync.
+- Collections names can wrap to two lines.
+
 # Tadwina 2.4.0
 
 ## 2.4.0

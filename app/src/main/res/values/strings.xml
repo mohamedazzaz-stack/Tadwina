@@ -607,4 +607,20 @@
     <string name="adaptive_grid">"Adaptive grid – size fits content"</string>
     <string name="ui_show_all_notes">"Show All Notes"</string>
     <string name="ui_pure_black">"Pure Black"</string>
+    <string name="ui_reading_mode">"Reading mode"</string>
+    <string name="ui_writing_mode">"Writing mode"</string>
+    <string name="tasks_unfinished">"Unfinished"</string>
+    <string name="ui_note_mode">"Default note mode"</string>
+    <string name="ui_mode_normal">"Normal mode"</string>
+    <string name="ui_mode_markdown">"Markdown mode"</string>
+    <string name="ui_switch_to_markdown">"Switch to Markdown mode"</string>
+    <string name="ui_switch_to_normal">"Switch to normal mode"</string>
+    <string name="ui_import_font">"Import font"</string>
+    <string name="ui_font_imported">"Font imported"</string>
+    <string name="ui_font_import_failed">"That isn't a valid TTF or OTF font"</string>
+    <string name="ui_default_font">"Default font"</string>
+    <string name="ui_remove_font">"Remove this font"</string>
+    <string name="ui_note_font">"Note font"</string>
+    <string name="widget_tasks">"To-do list"</string>
+    <string name="widget_tasks_empty">"All done"</string>
 </resources>

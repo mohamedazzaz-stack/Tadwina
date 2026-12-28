@@ -600,4 +600,20 @@
     <string name="adaptive_grid">"شبكة تكيفية – الحجم حسب المحتوى"</string>
     <string name="ui_show_all_notes">"إظهار كل الملاحظات"</string>
     <string name="ui_pure_black">"أسود نقي"</string>
+    <string name="ui_reading_mode">"وضع القراءة"</string>
+    <string name="ui_writing_mode">"وضع الكتابة"</string>
+    <string name="tasks_unfinished">"غير منجزة"</string>
+    <string name="ui_note_mode">"وضع الملاحظة الافتراضي"</string>
+    <string name="ui_mode_normal">"الوضع العادي"</string>
+    <string name="ui_mode_markdown">"وضع Markdown"</string>
+    <string name="ui_switch_to_markdown">"التبديل إلى وضع Markdown"</string>
+    <string name="ui_switch_to_normal">"التبديل إلى الوضع العادي"</string>
+    <string name="ui_import_font">"استيراد خط"</string>
+    <string name="ui_font_imported">"تم استيراد الخط"</string>
+    <string name="ui_font_import_failed">"هذا ليس خط TTF أو OTF صالحاً"</string>
+    <string name="ui_default_font">"الخط الافتراضي"</string>
+    <string name="ui_remove_font">"حذف هذا الخط"</string>
+    <string name="ui_note_font">"خط الملاحظات"</string>
+    <string name="widget_tasks">"قائمة المهام"</string>
+    <string name="widget_tasks_empty">"لا مهام متبقية"</string>
 </resources>

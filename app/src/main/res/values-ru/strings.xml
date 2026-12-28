@@ -605,4 +605,20 @@
     <string name="adaptive_grid">"Адаптивная сетка — размер по содержимому"</string>
     <string name="ui_show_all_notes">"Показывать все заметки"</string>
     <string name="ui_pure_black">"Чисто чёрная"</string>
+    <string name="ui_reading_mode">"Режим чтения"</string>
+    <string name="ui_writing_mode">"Режим письма"</string>
+    <string name="tasks_unfinished">"Не выполнены"</string>
+    <string name="ui_note_mode">"Режим заметок по умолчанию"</string>
+    <string name="ui_mode_normal">"Обычный режим"</string>
+    <string name="ui_mode_markdown">"Режим Markdown"</string>
+    <string name="ui_switch_to_markdown">"Перейти в режим Markdown"</string>
+    <string name="ui_switch_to_normal">"Перейти в обычный режим"</string>
+    <string name="ui_import_font">"Импортировать шрифт"</string>
+    <string name="ui_font_imported">"Шрифт импортирован"</string>
+    <string name="ui_font_import_failed">"Это не корректный шрифт TTF или OTF"</string>
+    <string name="ui_default_font">"Шрифт по умолчанию"</string>
+    <string name="ui_remove_font">"Удалить этот шрифт"</string>
+    <string name="ui_note_font">"Шрифт заметок"</string>
+    <string name="widget_tasks">"Список задач"</string>
+    <string name="widget_tasks_empty">"Всё выполнено"</string>
 </resources>

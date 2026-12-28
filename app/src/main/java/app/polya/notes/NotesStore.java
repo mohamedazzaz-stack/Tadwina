@@ -48,6 +48,7 @@ final class NotesStore extends SQLiteOpenHelper {
         int color; // 0 = no color
         int customColor; // 0 = none, otherwise an opaque ARGB colour picked by the user
         boolean important; // important notes get urgent reminders
+        boolean markdown; // the text is raw Markdown, edited in Markdown mode
         JSONArray styles = new JSONArray();
         final LinkedHashSet<String> tags = new LinkedHashSet<>();
         final List<Attachment> attachments = new ArrayList<>();
@@ -107,6 +108,7 @@ final class NotesStore extends SQLiteOpenHelper {
                 if (color!=0) row.put("color",color);
                 if (customColor!=0) row.put("customColor",customColor);
                 if (important) row.put("important",true);
+                if (markdown) row.put("markdown",true);
             } catch (JSONException error) { throw new IllegalStateException(error); }
             if (!reminder.isEmpty()) {
                 try { row.put("reminder",reminder); row.put("repeat",repeat); }
@@ -135,6 +137,7 @@ final class NotesStore extends SQLiteOpenHelper {
             n.color = Math.max(0,Math.min(8,j.optInt("color")));
             n.customColor = j.has("customColor") ? (0xff000000|j.optInt("customColor")) : 0;
             n.important = j.optBoolean("important");
+            n.markdown = j.optBoolean("markdown");
             if (j.has("sealed")) {
                 n.secretRef=uuid(j.getString("secretRef"));
                 n.sealed=j.getString("sealed");
@@ -344,7 +347,12 @@ final class NotesStore extends SQLiteOpenHelper {
             if (!remaining.remove(folder)) return changed;
             JSONObject folders=folderIds();
             String folderId=folders.optString(folder);
+            if (folderId.isEmpty()) folderId=originalFolderId(folder);
             long now=System.currentTimeMillis();
+            // The folder itself goes to Trash: remember it so it can be listed and restored with its notes.
+            JSONObject trashed=trashedFolderRecords();
+            trashed.put(folderId,new JSONObject().put("name",folder).put("at",now));
+            optionSave("trashedFolders",trashed.toString());
             // Collect IDs before writing rows so a cursor refill cannot revisit changed rows.
             List<String> affected=new ArrayList<>();
             visitSnapshot(note -> { if (folder.equalsIgnoreCase(note.folder)) affected.add(note.id); });
@@ -451,7 +459,7 @@ final class NotesStore extends SQLiteOpenHelper {
     private static void copyPublic(Note from,Note to) {
         to.id=from.id; to.folder=from.folder; to.created=from.created; to.modified=from.modified;
         to.reminder=from.reminder; to.repeat=from.repeat;
-        to.state=from.state; to.trashedAt=from.trashedAt; to.trashFolderId=from.trashFolderId; to.previous=from.previous; to.pinned=from.pinned; to.favorite=from.favorite; to.hideHome=from.hideHome; to.color=from.color; to.customColor=from.customColor; to.important=from.important;
+        to.state=from.state; to.trashedAt=from.trashedAt; to.trashFolderId=from.trashFolderId; to.previous=from.previous; to.pinned=from.pinned; to.favorite=from.favorite; to.hideHome=from.hideHome; to.color=from.color; to.customColor=from.customColor; to.important=from.important; to.markdown=from.markdown;
     }
 
     synchronized Note protectNote(Note source,byte[] key) throws Exception {
@@ -612,6 +620,10 @@ final class NotesStore extends SQLiteOpenHelper {
                 Note note=readNote(db,id);
                 if (note==null || note.state!=TRASH || note.trashedAt<=now-TRASH_RETENTION) continue;
                 note.folder=restoreFolder(note,folders);
+                if (note.folder.isEmpty() && !note.trashFolderId.isEmpty()) {
+                    String recreated=recreateTrashedFolder(note.trashFolderId,folders);
+                    if (recreated!=null) note.folder=recreated;
+                }
                 note.state=note.previous;
                 writeNote(db,note);
                 restored.add(note);
@@ -621,6 +633,64 @@ final class NotesStore extends SQLiteOpenHelper {
         finally { db.endTransaction(); if (!db.inTransaction()) NoteWidgets.refresh(application); }
         return restored;
     }
+
+    private JSONObject trashedFolderRecords() {
+        try { return new JSONObject(option("trashedFolders","{}")); }
+        catch (JSONException broken) { return new JSONObject(); }
+    }
+
+    /** Folders in Trash (name and deletion time by folder id); entries older than the retention period are dropped. */
+    synchronized JSONObject trashedFolders(long now) {
+        JSONObject records=trashedFolderRecords();
+        boolean changed=false;
+        for (String id:new ArrayList<>(jsonKeys(records))) {
+            JSONObject record=records.optJSONObject(id);
+            if (record==null || record.optLong("at")<=now-TRASH_RETENTION) { records.remove(id); changed=true; }
+        }
+        if (changed) optionSave("trashedFolders",records.toString());
+        return records;
+    }
+
+    private static List<String> jsonKeys(JSONObject object) {
+        List<String> keys=new ArrayList<>();
+        for (Iterator<String> it=object.keys();it.hasNext();) keys.add(it.next());
+        return keys;
+    }
+
+    /** Brings back a folder that was moved to Trash, so its notes return to it. */
+    private String recreateTrashedFolder(String id,JSONObject folderIds) throws JSONException {
+        JSONObject record=trashedFolderRecords().optJSONObject(id);
+        if (record==null || record.optString("name").isEmpty()) return null;
+        String name=record.getString("name");
+        TreeSet<String> names=names("folders");
+        if (!names.contains(name)) {
+            names.add(name);
+            folderIds.put(name,id);
+            optionSave("folderIds",folderIds.toString());
+            optionSave("folders",new JSONArray(names).toString());
+        }
+        return name;
+    }
+
+    /** Restores a trashed folder together with every note that was deleted with it. */
+    synchronized List<Note> restoreTrashedFolder(String id,long now) {
+        List<String> ids=new ArrayList<>();
+        try { visitSnapshot(note -> { if (note.state==TRASH && id.equals(note.trashFolderId)) ids.add(note.id); }); } catch (Exception ignored) {}
+        try {
+            recreateTrashedFolder(id,folderIds());
+        } catch (JSONException error) { throw new IllegalStateException(error); }
+        List<Note> restored=restoreTrash(ids,now);
+        forgetTrashedFolders(Collections.singleton(id));
+        return restored;
+    }
+
+    synchronized void forgetTrashedFolders(Collection<String> ids) {
+        JSONObject records=trashedFolderRecords();
+        for (String id:ids) records.remove(id);
+        optionSave("trashedFolders",records.toString());
+    }
+
+    synchronized void clearTrashedFolders() { optionSave("trashedFolders","{}"); }
 
     private String restoreFolder(Note note,JSONObject folders) {
         for (Iterator<String> names=folders.keys();names.hasNext();) {
@@ -956,7 +1026,7 @@ final class NotesStore extends SQLiteOpenHelper {
         zip.closeEntry();
     }
 
-    private static final String[] PORTABLE_SETTINGS={"theme","gallery","sort","haptic","size","homeFoldersExpanded","layout","libraryView","folderView","libraryOrder","folderOrder","tagView","tagOrder","dragReorder","adaptiveGrid","settingsView"};
+    private static final String[] PORTABLE_SETTINGS={"theme","gallery","sort","haptic","size","homeFoldersExpanded","layout","libraryView","folderView","libraryOrder","folderOrder","tagView","tagOrder","dragReorder","adaptiveGrid","settingsView","markdownDefault","editorFont"};
 
     private void restoreSettings(JSONObject settings,boolean emptyLibrary) throws JSONException {
         if (!emptyLibrary || settings==null) return;

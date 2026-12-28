@@ -31,6 +31,12 @@ final class EditorPane extends LinearLayout {
     final Design d;
     final NotesStore.Note note;
     final boolean readOnly;
+    /** Reading mode: the note is shown for reading only and the bottom toolbar is hidden. */
+    boolean reading;
+    /** True while the note is edited as raw Markdown instead of rich text. */
+    boolean markdownMode;
+    private Design.Glyph readButton, writeButton;
+    private android.text.InputFilter[] bodyFilters=new android.text.InputFilter[0], titleFilters=new android.text.InputFilter[0];
     final EditText title;
     final EditText body;
     final ScrollView scroll;
@@ -91,6 +97,10 @@ final class EditorPane extends LinearLayout {
         date = d.label("", 12.5f, d.muted, Design.MEDIUM);
         date.setGravity(Gravity.CENTER);
         header.addView(date, new LayoutParams(0, -2, 1f));
+        readButton=d.button("eye",t(R.string.ui_reading_mode),d.text,() -> setReading(true));
+        writeButton=d.button("edit",t(R.string.ui_writing_mode),ModuleUi.coral(),() -> setReading(false));
+        writeButton.setVisibility(View.GONE);
+        if (!readOnly) { header.addView(readButton); header.addView(writeButton); }
         header.addView(d.button("search",t(R.string.ui_find_in_note),d.text,() -> buildFindPanel("",true)));
         header.addView(d.button("copy", t(R.string.ui_copy_all), d.text, () -> { flush(); host.copyNote(note); }));
         header.addView(d.button("more", t(R.string.ui_note_actions), d.text, () -> { flush(); host.noteActions(note); }));
@@ -129,6 +139,7 @@ final class EditorPane extends LinearLayout {
         page.addView(title, new LayoutParams(-1, -2));
 
         body = new BodyEdit(d.context);
+        if (Design.userFont!=null) body.setTypeface(Design.userFont);
         body.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE |
             android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | android.text.InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
         field(body, host.editorSize(), Design.SANS, t(R.string.ui_start_writing), t(R.string.ui_note_text));
@@ -137,7 +148,8 @@ final class EditorPane extends LinearLayout {
         body.setLineSpacing(d.dp(4), 1.16f);
         body.setMinHeight(d.dp(148));
         body.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_HIGH_QUALITY);
-        body.setText(RichText.decode(note.body, note.styles, d));
+        markdownMode=note.markdown;
+        body.setText(markdownMode ? MarkdownHighlight.highlight(note.body,d) : RichText.decode(note.body, note.styles, d));
         body.setSelection(Math.max(0, Math.min(note.cursor, body.length())));
         LayoutParams bodyParams = new LayoutParams(-1, -2); bodyParams.topMargin = d.dp(15);
         page.addView(body, bodyParams);
@@ -695,14 +707,6 @@ final class EditorPane extends LinearLayout {
         tool.drawSelectedState=false;
         FrameLayout cell=new FrameLayout(host);
         cell.addView(tool,new FrameLayout.LayoutParams(-1,-1));
-        // Small coral accent dot: top-right for most tools, bottom-right for list / undo / redo.
-        boolean low=icon.equals("list") || icon.equals("undo") || icon.equals("redo");
-        View dot=new View(host);
-        dot.setBackground(d.shape(barCoral,4,0));
-        dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        FrameLayout.LayoutParams dotParams=new FrameLayout.LayoutParams(d.dp(8),d.dp(8),Gravity.END|(low ? Gravity.BOTTOM : Gravity.TOP));
-        dotParams.setMargins(0,d.dp(low ? 0 : 10),d.dp(8),d.dp(low ? 11 : 0));
-        cell.addView(dot,dotParams);
         formatting.addView(cell, new LayoutParams(d.dp(48),d.dp(48),1));
         return tool;
     }
@@ -805,7 +809,42 @@ final class EditorPane extends LinearLayout {
     }
 
     private boolean caretQueued;
+    /** Switches between writing and reading without reloading the note. */
+    void setReading(boolean on) {
+        if (readOnly || on==reading) return;
+        flush();
+        reading=on;
+        host.hideKeyboard();
+        if (on) {
+            bodyFilters=body.getFilters();
+            titleFilters=title.getFilters();
+            android.text.InputFilter lock=(source,s,e,dest,ds,de) -> dest.subSequence(ds,de);
+            body.setFilters(new android.text.InputFilter[]{lock});
+            title.setFilters(new android.text.InputFilter[]{lock});
+            body.setShowSoftInputOnFocus(false);
+            title.setShowSoftInputOnFocus(false);
+            body.setCursorVisible(false);
+            title.setCursorVisible(false);
+            body.clearFocus();
+            title.clearFocus();
+            editorControls.setVisibility(View.GONE);
+            scroll.setPadding(0,0,0,0);
+        } else {
+            body.setFilters(bodyFilters);
+            title.setFilters(titleFilters);
+            body.setShowSoftInputOnFocus(true);
+            title.setShowSoftInputOnFocus(true);
+            body.setCursorVisible(true);
+            title.setCursorVisible(true);
+            editorControls.setVisibility(View.VISIBLE);
+            editorControls.requestLayout();
+        }
+        readButton.setVisibility(on ? View.GONE : View.VISIBLE);
+        writeButton.setVisibility(on ? View.VISIBLE : View.GONE);
+    }
+
     private void keepCaretVisible() {
+        if (reading) return;
         if (caretQueued || body==null || !body.hasFocus()) return;
         caretQueued=true;
         body.postOnAnimation(() -> {
@@ -880,7 +919,7 @@ final class EditorPane extends LinearLayout {
             private boolean structural;
             private int joinedNumberLength;
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-                if (internal) return;
+                if (internal || reading) return;
                 editStart=start; editCount=after;
                 structural=contents && (start-lineStart(s,start)<12 ||
                     count>0 && lineEnd(s,start)<start+count);
@@ -894,7 +933,7 @@ final class EditorPane extends LinearLayout {
             }
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable value) {
-                if (internal) return;
+                if (internal || reading) return;
                 internal = true;
                 if (contents) {
                     int end = Math.min(value.length(), editStart + editCount);
@@ -907,7 +946,9 @@ final class EditorPane extends LinearLayout {
                             String block=pendingBlock;
                             int blockStart=lineStart(value,editStart);
                             boolean headingCandidate=blockStart<value.length() && value.charAt(blockStart)=='#';
-                            if (editCount>1 && (!headingCandidate || lineStart(value,end)!=blockStart)) {
+                            if (markdownMode) {
+                                // Markdown mode keeps whatever is typed or pasted exactly as text.
+                            } else if (editCount>1 && (!headingCandidate || lineStart(value,end)!=blockStart)) {
                                 int begin=editStart, finish=end;
                                 String raw=value.subSequence(begin,finish).toString();
                                 if (raw.length()<=96_000) {
@@ -928,7 +969,7 @@ final class EditorPane extends LinearLayout {
                             value.delete(editStart,editStart+joinedNumberLength);
                         if (structural || editCount>1 || editCount==1 && end>0 && end<=value.length() && value.charAt(end-1)=='\n')
                             renumberLists(value,editStart,Math.min(value.length(),end));
-                        RichText.decorate(value,d,lineStart(value,editStart),lineEnd(value,Math.min(value.length(),end))+1);
+                        decorate(value,lineStart(value,editStart),lineEnd(value,Math.min(value.length(),end))+1);
                     }
                     int changedLine=lineStart(value,editStart);
                     if (headingLine>=0 && (pendingBlock==null || headingLine!=changedLine)) {
@@ -1090,7 +1131,7 @@ final class EditorPane extends LinearLayout {
         to.push(snapshot());
         internal = true;
         title.setText(next.title);
-        body.setText(RichText.decode(next.body,next.styles,d));
+        body.setText(markdownMode ? MarkdownHighlight.highlight(next.body,d) : RichText.decode(next.body,next.styles,d));
         body.setSelection(Math.min(next.start,body.length()),Math.min(next.end,body.length()));
         typing.clear(); pendingBlock = null; headingLine=-1; pendingHeadingEdit=-1; lastHistory = 0;
         internal = false;
@@ -1196,7 +1237,118 @@ final class EditorPane extends LinearLayout {
         body.requestFocus();
     }
 
+    private void decorate(Editable value,int from,int to) {
+        if (markdownMode) MarkdownHighlight.apply(value,d,from,to);
+        else RichText.decorate(value,d,from,to);
+    }
+
+    // ---------------------------------------------------------------- Markdown mode
+
+    /** Switches this note between rich text and raw Markdown without losing content. */
+    void toggleMarkdown() {
+        if (readOnly) return;
+        flush();
+        boolean on=!markdownMode;
+        String text;
+        org.json.JSONArray styles;
+        if (on) {
+            NotesStore.Note copy=new NotesStore.Note();
+            copy.body=note.body;
+            copy.styles=note.styles;
+            text=RichText.markdown(copy);
+            styles=new org.json.JSONArray();
+        } else {
+            CharSequence rendered=MarkdownInput.render(note.body,d,false);
+            if (rendered instanceof MarkdownInput.Parsed) {
+                text=((MarkdownInput.Parsed)rendered).text.toString();
+                styles=((MarkdownInput.Parsed)rendered).runs;
+            } else { text=rendered.toString(); styles=new org.json.JSONArray(); }
+        }
+        remember(false);
+        note.markdown=on;
+        note.body=text;
+        note.styles=styles;
+        markdownMode=on;
+        internal=true;
+        try { body.setText(on ? MarkdownHighlight.highlight(text,d) : RichText.decode(text,styles,d)); }
+        finally { internal=false; }
+        typing.clear();
+        refreshTools();
+        queueSave();
+    }
+
+    private void markdownInline(String kind) {
+        String open, close;
+        switch (kind) {
+            case "bold": open=close="**"; break;
+            case "italic": open=close="*"; break;
+            case "strike": open=close="~~"; break;
+            case "code": open=close="`"; break;
+            case "highlight": open=close="=="; break;
+            case "underline": open="<u>"; close="</u>"; break;
+            default: return;
+        }
+        int[] picked=selection();
+        Editable text=body.getText();
+        String o=open, c=close;
+        edit(() -> {
+            if (picked[0]!=picked[1]) {
+                String selected=text.subSequence(picked[0],picked[1]).toString();
+                boolean wrapped=selected.length()>=o.length()+c.length() && selected.startsWith(o) && selected.endsWith(c);
+                if (wrapped) {
+                    String inner=selected.substring(o.length(),selected.length()-c.length());
+                    text.replace(picked[0],picked[1],inner);
+                    body.setSelection(picked[0],picked[0]+inner.length());
+                } else {
+                    text.replace(picked[0],picked[1],o+selected+c);
+                    body.setSelection(picked[0]+o.length(),picked[0]+o.length()+selected.length());
+                }
+            } else {
+                text.insert(picked[0],o+c);
+                body.setSelection(picked[0]+o.length());
+            }
+        });
+    }
+
+    /** Adds or removes a Markdown line prefix ("# ", "- ", "> ", "1. ") on the selected lines. */
+    private void markdownPrefix(String prefix) {
+        int[] picked=selection();
+        Editable text=body.getText();
+        int first=lineStart(text,picked[0]);
+        int last=lineEnd(text,picked[1]>picked[0] ? picked[1]-1 : picked[1]);
+        String[] lines=text.subSequence(first,last).toString().split("\n",-1);
+        boolean all=!prefix.isEmpty();
+        for (String line:lines) if (!line.startsWith(prefix.equals("1. ") ? "1. " : prefix)) all=false;
+        StringBuilder out=new StringBuilder();
+        int number=1;
+        for (int i=0;i<lines.length;i++) {
+            String clean=lines[i].replaceFirst("^(#{1,6} |[-*+] \\[[ xX]\\] |[-*+] |\\d+\\. |> )","");
+            if (i>0) out.append('\n');
+            if (all || prefix.isEmpty()) out.append(clean);
+            else out.append(prefix.equals("1. ") ? (number++)+". " : prefix).append(clean);
+        }
+        String result=out.toString();
+        edit(() -> {
+            text.replace(first,last,result);
+            body.setSelection(first,first+result.length());
+        });
+    }
+
+    private void markdownFence() {
+        int[] picked=selection();
+        Editable text=body.getText();
+        int first=lineStart(text,picked[0]);
+        int last=lineEnd(text,picked[1]>picked[0] ? picked[1]-1 : picked[1]);
+        String inner=text.subSequence(first,last).toString();
+        String fenced="```\n"+inner+"\n```";
+        edit(() -> {
+            text.replace(first,last,fenced);
+            body.setSelection(first+4,first+4+inner.length());
+        });
+    }
+
     private void inline(String kind, String value) {
+        if (markdownMode) { markdownInline(kind); return; }
         int[] selected = selection();
         Editable text = body.getText();
         int start = selected[0], end = selected[1];
@@ -1228,6 +1380,13 @@ final class EditorPane extends LinearLayout {
         queueSave();
     }
     private void link() {
+        if (markdownMode) {
+            int[] picked=selection();
+            Editable text=body.getText();
+            String label=picked[0]!=picked[1] ? text.subSequence(picked[0],picked[1]).toString() : "link";
+            edit(() -> { text.replace(picked[0],picked[1],"["+label+"](https://)"); body.setSelection(picked[0]+label.length()+4,picked[0]+label.length()+12); });
+            return;
+        }
         int[] selection = selection();
         host.input(t(R.string.ui_link),"https://", "", raw -> {
             String url = host.webUrl(raw);
@@ -1246,6 +1405,15 @@ final class EditorPane extends LinearLayout {
     }
 
     private void block(String type) {
+        if (markdownMode) {
+            if (type.equals("h1")) markdownPrefix("# ");
+            else if (type.equals("h2")) markdownPrefix("## ");
+            else if (type.equals("h3")) markdownPrefix("### ");
+            else if (type.equals("quote")) markdownPrefix("> ");
+            else if (type.equals("codeblock")) markdownFence();
+            else markdownPrefix("");
+            return;
+        }
         int[] selected = selection();
         Editable text = body.getText();
         int start = lineStart(text,selected[0]), end = lineEnd(text,selected[1]);
@@ -1262,6 +1430,13 @@ final class EditorPane extends LinearLayout {
         queueSave();
     }
     private void lineStyle(String prefix) {
+        if (markdownMode) {
+            if (prefix.equals("1. ")) markdownPrefix("1. ");
+            else if (prefix.equals(RichText.OPEN)) markdownPrefix("- [ ] ");
+            else if (prefix.equals(RichText.QUOTE)) markdownPrefix("> ");
+            else markdownPrefix("- ");
+            return;
+        }
         int[] selected = selection();
         Editable text = body.getText();
         int first = lineStart(text,selected[0]), last = lineStart(text,selected[1]);
@@ -1290,6 +1465,16 @@ final class EditorPane extends LinearLayout {
 
     private void rule() {
         int[] range = selection();
+        if (markdownMode) {
+            Editable text=body.getText();
+            edit(() -> {
+                String lead = range[0] == lineStart(text,range[0]) ? "" : "\n";
+                String insertion = lead + "---\n";
+                text.replace(range[0],range[1],insertion);
+                body.setSelection(range[0] + insertion.length());
+            });
+            return;
+        }
         edit(() -> {
             String lead = range[0] == lineStart(body.getText(),range[0]) ? "" : "\n";
             String insertion = lead + RichText.RULE + "\n";
@@ -1329,7 +1514,7 @@ final class EditorPane extends LinearLayout {
     private void edit(Runnable update) {
         remember(true);
         internal = true;
-        try { update.run(); RichText.decorate(body.getText(),d); }
+        try { update.run(); decorate(body.getText(),0,body.getText().length()); }
         finally { internal = false; }
         returnToText();
         queueSave();
@@ -1442,10 +1627,15 @@ final class EditorPane extends LinearLayout {
             float x = event.getX(), y = event.getY();
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 tapped=-1; link=null; downX=x; downY=y; tableHit=0;
+                if (!isFocused() && !readOnly && !reading) {
+                    // Without this the first tap scrolls to the previous caret (often the end of the note) before moving the caret.
+                    int tapAt=getOffsetForPosition(x,y);
+                    if (tapAt>=0) setSelection(tapAt);
+                }
                 int line = getLayout().getLineForVertical((int) (y-getTotalPaddingTop()+getScrollY()));
                 int start = getLayout().getLineStart(line);
                 Editable text=getText();
-                if (!readOnly) {
+                if (!readOnly && !reading) {
                     NoteTable.TableRowSpan[] rows=text.getSpans(start,getLayout().getLineEnd(line),NoteTable.TableRowSpan.class);
                     if (rows.length>0) {
                         int found=rows[0].hit(x-getTotalPaddingLeft()+getScrollX(),y-getTotalPaddingTop()+getScrollY());
@@ -1455,7 +1645,7 @@ final class EditorPane extends LinearLayout {
                 android.text.Layout layout=getLayout();
                 float markerX=(layout.getParagraphDirection(line)>0 ? layout.getLineLeft(line) : layout.getLineRight(line))
                     +getTotalPaddingLeft()-getScrollX();
-                if (!readOnly && start+1<text.length() && (start==0 || text.charAt(start-1)=='\n')
+                if (!readOnly && !reading && start+1<text.length() && (start==0 || text.charAt(start-1)=='\n')
                     && Math.abs(x-markerX)<d.dp(30) && text.charAt(start+1)==' '
                     && (text.charAt(start)=='☐' || text.charAt(start)=='☑')) {
                     tapped=start;

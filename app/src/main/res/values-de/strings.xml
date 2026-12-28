@@ -600,4 +600,20 @@
         <item quantity="other">%d Notizen werden in den Papierkorb verschoben.</item>
     </plurals>
     <string name="ui_pure_black">"Reines Schwarz"</string>
+    <string name="ui_reading_mode">"Lesemodus"</string>
+    <string name="ui_writing_mode">"Schreibmodus"</string>
+    <string name="tasks_unfinished">"Unerledigt"</string>
+    <string name="ui_note_mode">"Standard-Notizmodus"</string>
+    <string name="ui_mode_normal">"Normaler Modus"</string>
+    <string name="ui_mode_markdown">"Markdown-Modus"</string>
+    <string name="ui_switch_to_markdown">"Zum Markdown-Modus wechseln"</string>
+    <string name="ui_switch_to_normal">"Zum normalen Modus wechseln"</string>
+    <string name="ui_import_font">"Schriftart importieren"</string>
+    <string name="ui_font_imported">"Schriftart importiert"</string>
+    <string name="ui_font_import_failed">"Das ist keine gültige TTF- oder OTF-Schriftart"</string>
+    <string name="ui_default_font">"Standardschrift"</string>
+    <string name="ui_remove_font">"Diese Schriftart entfernen"</string>
+    <string name="ui_note_font">"Notizschrift"</string>
+    <string name="widget_tasks">"Aufgabenliste"</string>
+    <string name="widget_tasks_empty">"Alles erledigt"</string>
 </resources>

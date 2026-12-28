@@ -122,6 +122,22 @@ final class RichText {
         return text;
     }
 
+    /** Formatted excerpt for note tiles: same styles as the editor, tables flattened so nothing leaves the card. */
+    static SpannableStringBuilder tile(NotesStore.Note n,Design design,int maxChars) {
+        String body=n.body.length()>maxChars ? n.body.substring(0,maxChars) : n.body;
+        SpannableStringBuilder text;
+        if (n.markdown) {
+            // Markdown notes are rendered for the list, so it matches what the person sees in the editor.
+            CharSequence rendered=MarkdownInput.render(body,design,false);
+            text=rendered instanceof MarkdownInput.Parsed
+                ? preview(((MarkdownInput.Parsed)rendered).text,((MarkdownInput.Parsed)rendered).runs,design)
+                : new SpannableStringBuilder(rendered);
+        } else text=preview(body,n.styles,design);
+        for (NoteTable.TableRowSpan span:text.getSpans(0,text.length(),NoteTable.TableRowSpan.class)) text.removeSpan(span);
+        NoteTable.flatten(text);
+        return text;
+    }
+
     static void set(Spannable text, String kind, String value, int start, int end, Design d) {
         if (start >= end) return;
         int priority = kind.startsWith("h") || kind.equals("codeblock") ? 10 << Spanned.SPAN_PRIORITY_SHIFT : 0;
@@ -238,6 +254,11 @@ final class RichText {
     static String markdown(NotesStore.Note n) { return markdown(n,null); }
     static String markdown(NotesStore.Note n,java.util.function.Function<NotesStore.Attachment,String> attachmentPath) {
         StringBuilder out = new StringBuilder();
+        if (n.markdown) {
+            // Already Markdown: export it exactly as written.
+            if (!n.title.trim().isEmpty()) out.append("# ").append(n.title.replace('\n',' ')).append("\n\n");
+            return out.append(n.body).toString();
+        }
         if (!n.title.trim().isEmpty()) out.append("# ").append(escape(n.title.replace('\n',' '))).append("\n\n");
         List<ExportRun> runs = new ArrayList<>();
         for (int i = 0; i < n.styles.length(); i++) {

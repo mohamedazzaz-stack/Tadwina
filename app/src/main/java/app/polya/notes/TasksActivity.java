@@ -132,7 +132,7 @@ public final class TasksActivity extends Activity {
         list.removeAllViews();
         String today=TasksStore.today();
         List<List<TaskItem>> groups=new ArrayList<>();
-        for (int i=0;i<3;i++) groups.add(new ArrayList<>());
+        for (int i=0;i<4;i++) groups.add(new ArrayList<>());
         for (TaskItem item:store.items) {
             groups.get(TasksStore.section(item,today)).add(item);
             // A repeating task keeps its coming days: it stays in Upcoming even after today's turn is done.
@@ -155,8 +155,17 @@ public final class TasksActivity extends Activity {
             int byDay=second.lastCompletedDate.compareTo(first.lastCompletedDate);
             return byDay!=0 ? byDay : Long.compare(second.createdAt,first.createdAt);
         });
-        int[] titles={R.string.tasks_today,R.string.tasks_upcoming,R.string.tasks_completed};
-        for (int section=0;section<3;section++) addSection(section,t(titles[section]),groups.get(section));
+        groups.get(TasksStore.UNFINISHED_SECTION).sort((first,second) -> {
+            int byDate=first.targetDate.compareTo(second.targetDate);
+            return byDate!=0 ? byDate : Long.compare(second.createdAt,first.createdAt);
+        });
+        int[] titles={R.string.tasks_today,R.string.tasks_upcoming,R.string.tasks_completed,R.string.tasks_unfinished};
+        // Today first, then what was missed, then what is coming, and finally what is done.
+        int[] order={TasksStore.TODAY_SECTION,TasksStore.UNFINISHED_SECTION,TasksStore.UPCOMING_SECTION,TasksStore.DONE_SECTION};
+        for (int section:order) {
+            if (section==TasksStore.UNFINISHED_SECTION && groups.get(section).isEmpty()) continue;
+            addSection(section,t(titles[section]),groups.get(section));
+        }
     }
 
     private void addSection(int section,String title,List<TaskItem> items) {
@@ -233,6 +242,10 @@ public final class TasksActivity extends Activity {
         text.addView(title,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout badges=d.row();
         boolean any=false;
+        if (section==TasksStore.UNFINISHED_SECTION && !task.targetDate.isEmpty()) {
+            badges.addView(badge("calendar",shortDate(task.targetDate),d.danger),badgeParams());
+            any=true;
+        }
         if (section==TasksStore.UPCOMING_SECTION && !upcomingDate(task).isEmpty()) {
             badges.addView(badge("calendar",shortDate(upcomingDate(task)),ModuleUi.coral()),badgeParams());
             any=true;
